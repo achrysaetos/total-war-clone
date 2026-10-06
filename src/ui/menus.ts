@@ -10,6 +10,7 @@ export interface BattleChoice {
   readonly armies: Record<FactionId, string[]>;
   readonly unitScale: number;
   readonly lighting: LightingName;
+  readonly quality: 'high' | 'medium' | 'low';
   readonly spectate: boolean;
   readonly seed: number;
 }
@@ -24,7 +25,7 @@ function art(defId: string): string {
 /** Custom battle screen: pick a side, both armies' composition, unit size and time of day. */
 export function showSetup(root: HTMLElement, initial: BattleChoice | null, onStart: (c: BattleChoice) => void): () => void {
   const state: BattleChoice = initial ?? {
-    faction: 'rome', unitScale: 0.5, lighting: 'golden', spectate: false, seed: 1 + Math.floor(Math.random() * 1e6),
+    faction: 'rome', unitScale: 0.5, lighting: 'golden', quality: 'medium', spectate: false, seed: 1 + Math.floor(Math.random() * 1e6),
     armies: { rome: [...DEFAULT_ARMIES.rome], gaul: [...DEFAULT_ARMIES.gaul] },
   };
   const screen = document.createElement('div');
@@ -50,6 +51,9 @@ export function showSetup(root: HTMLElement, initial: BattleChoice | null, onSta
         <span style="margin-left:24px">Unit size</span>
         ${[[0.25, 'Small'], [0.5, 'Medium'], [0.75, 'Large'], [1, 'Ultra']].map(([v, n]) => `<div class="choice ${state.unitScale === v ? 'on' : ''}" data-scale="${v}">${n}</div>`).join('')}
       </div>
+      <div class="row" style="margin-top:8px"><span>Graphics</span>
+        ${(['high', 'medium', 'low'] as const).map((q) => `<div class="choice ${state.quality === q ? 'on' : ''}" data-quality="${q}">${q[0].toUpperCase() + q.slice(1)}</div>`).join('')}
+      </div>
       <h2>Legion of Rome · ${total('rome')}/20 units</h2>
       <div class="roster">${rosterHtml('rome')}</div>
       <h2>Arverni war host · ${total('gaul')}/20 units</h2>
@@ -58,7 +62,7 @@ export function showSetup(root: HTMLElement, initial: BattleChoice | null, onSta
     </div>`;
   };
   screen.addEventListener('click', (e) => {
-    const t = (e.target as HTMLElement).closest('[data-faction],[data-spectate],[data-light],[data-scale],[data-id],[data-start]') as HTMLElement | null;
+    const t = (e.target as HTMLElement).closest('[data-faction],[data-spectate],[data-light],[data-scale],[data-quality],[data-id],[data-start]') as HTMLElement | null;
     if (!t) return;
     const d = t.dataset;
     const s = state as { -readonly [K in keyof BattleChoice]: BattleChoice[K] };
@@ -66,6 +70,7 @@ export function showSetup(root: HTMLElement, initial: BattleChoice | null, onSta
     if (d.spectate) s.spectate = !s.spectate;
     if (d.light) s.lighting = d.light as LightingName;
     if (d.scale) s.unitScale = Number(d.scale);
+    if (d.quality) s.quality = d.quality as BattleChoice['quality'];
     if (d.id && d.f) {
       const list = s.armies[d.f as FactionId];
       if (d.d === '1' && list.length < 20) list.push(d.id);

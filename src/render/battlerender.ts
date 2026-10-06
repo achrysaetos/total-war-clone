@@ -12,8 +12,8 @@ const CLIP: Record<number, ClipName> = {
   [Anim.Throw]: 'throw', [Anim.Die]: 'die', [Anim.Dead]: 'die',
 };
 const LOOPED = new Set<ClipName>(['idle', 'walk', 'run']);
-export const LOD_NEAR = 30;
-export const LOD_MID = 95;
+/** LOD switch distances in metres; Stage quality presets tune them. */
+export const LOD = { near: 30, mid: 95 };
 
 function lerpAngle(a: number, b: number, t: number): number {
   let d = b - a;
@@ -174,7 +174,7 @@ export class BattleRenderer {
       const dx = x - cx, dy = y - cy, dz = z - cz;
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
       const scaleD = big ? 1.4 : 1;
-      const lod = d < LOD_NEAR * scaleD ? 0 : d < LOD_MID * scaleD ? 1 : 2;
+      const lod = d < LOD.near * scaleD ? 0 : d < LOD.mid * scaleD ? 1 : 2;
       const facing = lerpAngle(prev.facing[i], s.facing[i], a);
       const anim = s.anim[i];
       const clip = CLIP[anim] ?? 'idle';

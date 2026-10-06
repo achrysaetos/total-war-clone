@@ -56,6 +56,7 @@ export class World {
   private readonly sky: THREE.Mesh;
   private readonly skyMat: THREE.ShaderMaterial;
   private readonly grass: THREE.InstancedMesh;
+  private readonly grassCapacity = 600_000;
   private readonly grassOrigin = { value: new THREE.Vector2() };
   readonly terrainMeshes: THREE.Mesh[] = [];
   private readonly trampleData = new Uint8Array(TRAMPLE_SIZE * TRAMPLE_SIZE);
@@ -372,6 +373,10 @@ export class World {
       for (const m of t.hi) m.visible = near;
       for (const m of t.lo) m.visible = !near;
     }
+  }
+
+  setGrassDensity(f: number): void {
+    this.grass.count = Math.floor(this.grassCapacity * f);
   }
 
   /** Marks ground as churned under feet and hooves. `strength` is per call, in 0..255 units. */

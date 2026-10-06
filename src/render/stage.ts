@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { World, LIGHTING, type Lighting } from './world';
 import { BattleCamera } from './camera';
 import { installGrade } from './post';
+import { LOD } from './battlerender';
 
 /** Owns the WebGL context, the scene, the camera and the post chain. Everything else draws into `scene`. */
 export class Stage {
@@ -61,6 +62,18 @@ export class Stage {
     this.renderer.info.autoReset = true;
     const msPerFrame = (performance.now() - t0) / n;
     return { msPerFrame, triangles, calls };
+  }
+
+  /** Rome II-style graphics preset: resolution scale, shadow resolution and grass density. */
+  setQuality(q: 'high' | 'medium' | 'low'): void {
+    const pr = { high: Math.min(devicePixelRatio, 1.25), medium: 1, low: 0.75 }[q];
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(innerWidth, innerHeight, false);
+    const size = { high: 4096, medium: 2048, low: 1024 }[q];
+    const sh = this.world.sun.shadow;
+    if (sh.mapSize.x !== size) { sh.mapSize.set(size, size); sh.map?.dispose(); sh.map = null; }
+    this.world.setGrassDensity({ high: 1, medium: 0.55, low: 0.25 }[q]);
+    Object.assign(LOD, { high: { near: 30, mid: 95 }, medium: { near: 20, mid: 65 }, low: { near: 12, mid: 40 } }[q]);
   }
 
   fps(): number {

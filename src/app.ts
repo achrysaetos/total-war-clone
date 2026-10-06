@@ -74,6 +74,7 @@ export class App {
     this.teardown();
     this.lastChoice = choice;
     this.stage.world.setLighting(LIGHTING[choice.lighting]);
+    this.stage.setQuality(choice.quality ?? 'medium');
     const setup = makeCustomBattle({ seed: choice.seed, rome: choice.armies.rome, gaul: choice.armies.gaul, unitScale: choice.unitScale });
     this.phase = { kind: 'deploy', choice, setup };
     const side = this.playerSide;
