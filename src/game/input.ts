@@ -110,7 +110,7 @@ export class BattleInput {
     const s = this.session.view.soldiers;
     const units = this.units();
     const W = innerWidth, H = innerHeight;
-    const unitY = units.map((u) => this.stage.world.height(u.x, u.z) + (u.def.cls === 'cavalry' ? 1.4 : 0.9));
+    const unitY = units.map((u) => this.stage.world.heightFast(u.x, u.z) + (u.def.cls === 'cavalry' ? 1.4 : 0.9));
     let best = -1, bestD = Infinity;
     for (let i = 0; i < s.count; i++) {
       if (!s.alive[i]) continue;
@@ -321,7 +321,7 @@ export class BattleInput {
       for (let r = 0; r < ranks; r += Math.max(1, Math.floor(ranks / 4))) for (let f = 0; f < files; f += Math.max(1, Math.floor(files / 24))) {
         const lx = (f - (files - 1) / 2) * sx, lz = -r * sz;
         const x = g.x + lx * c + lz * s, z = g.z - lx * s + lz * c;
-        m.add(x, this.stage.world.height(x, z), z, g.dim ? 0.55 : 0.8, g.dim ? 0x6f9a4e : GHOST_COLOR);
+        m.add(x, this.stage.world.heightFast(x, z), z, g.dim ? 0.55 : 0.8, g.dim ? 0x6f9a4e : GHOST_COLOR);
       }
     }
   }

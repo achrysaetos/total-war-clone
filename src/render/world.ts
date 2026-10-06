@@ -120,6 +120,16 @@ export class World {
     return this.terrain.height(x, z);
   }
 
+  /** Bilinear lookup in the baked height grid: ~50x cheaper than the noise function, for per-frame rendering. */
+  heightFast(x: number, z: number): number {
+    const gx = (x / HM_EXTENT + 0.5) * (HM_SIZE - 1), gz = (z / HM_EXTENT + 0.5) * (HM_SIZE - 1);
+    if (gx < 0 || gz < 0 || gx >= HM_SIZE - 1 || gz >= HM_SIZE - 1) return this.terrain.height(x, z);
+    const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
+    const d = this.heightTex.image.data as Float32Array, o = j * HM_SIZE + i;
+    const a = d[o] + (d[o + 1] - d[o]) * fx, b = d[o + HM_SIZE] + (d[o + HM_SIZE + 1] - d[o + HM_SIZE]) * fx;
+    return a + (b - a) * fz;
+  }
+
   private bakeHeight(): THREE.DataTexture {
     const data = new Float32Array(HM_SIZE * HM_SIZE);
     for (let j = 0; j < HM_SIZE; j++) for (let i = 0; i < HM_SIZE; i++) {

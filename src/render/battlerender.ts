@@ -155,7 +155,7 @@ export class BattleRenderer {
     for (const c of this.crowds.values()) c.begin();
     this.markers.begin();
     const stats = { drawn: 0, culled: 0, lod: [0, 0, 0] };
-    const H = (x: number, z: number) => this.stage.world.height(x, z);
+    const H = (x: number, z: number) => this.stage.world.heightFast(x, z);
 
     for (let i = 0; i < s.count; i++) {
       if (s.left && s.left[i]) continue;

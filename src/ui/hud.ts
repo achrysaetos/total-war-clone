@@ -195,7 +195,7 @@ export class Hud {
     for (const [i, b] of this.banners) {
       const u = view.units[i];
       if (u.gone || u.alive === 0) { b.root.style.display = 'none'; continue; }
-      this.v.set(u.x, this.stage.world.height(u.x, u.z) + (u.def.cls === 'cavalry' ? 5.5 : 4.2), u.z).project(cam);
+      this.v.set(u.x, this.stage.world.heightFast(u.x, u.z) + (u.def.cls === 'cavalry' ? 5.5 : 4.2), u.z).project(cam);
       if (this.v.z > 1 || Math.abs(this.v.x) > 1.1 || Math.abs(this.v.y) > 1.1) { b.root.style.display = 'none'; continue; }
       b.root.style.display = 'block';
       const dist = cam.position.distanceTo(new THREE.Vector3(u.x, cam.position.y, u.z));
