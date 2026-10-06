@@ -294,8 +294,12 @@ export class World {
           float clump = g.g;
           float churn = texture2D(trampleTex, wpos / trampleExtent + .5).r;
           float hgt = blade.w * (0.18 + clump * 0.5) * fade * (1. - g.b * .7) * (1. - smoothstep(.02, .25, churn) * .9);
+          float camD = length(wpos - cameraPosition.xz);
+          float keep = clamp(pow(10. / max(camD, 1.), 1.3), .12, 1.);
+          if (fract(blade.z * 13.71 + blade.w * 7.3) > keep) hgt = 0.;
+          float widen = 1. / sqrt(keep);
           float c = cos(blade.z), s = sin(blade.z);
-          vec3 p = position * vec3(1., hgt, 1.);
+          vec3 p = position * vec3(widen, hgt, widen);
           p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
           float wind = sin(uTime * 1.7 + wpos.x * .21 + wpos.y * .13) * .5 + sin(uTime * 3.3 + wpos.x * 1.1) * .18;
           p.xz += vec2(.7, .5) * wind * position.y * position.y * .5 * hgt;
