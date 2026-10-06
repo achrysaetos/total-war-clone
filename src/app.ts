@@ -42,7 +42,14 @@ export class App {
   constructor(canvas: HTMLCanvasElement) {
     this.stage = new Stage(canvas, 7, LIGHTING.golden);
     this.renderer = new BattleRenderer(this.stage);
-    this.renderer.extraMarkers = () => this.input?.drawGhosts();
+    this.renderer.extraMarkers = () => {
+      this.input?.drawGhosts();
+      const b = this.phase.kind === 'deploy' ? this.input?.deployBounds : null;
+      if (!b) return;
+      const m = this.renderer.markers, H = (x: number, z: number) => this.stage.world.height(x, z);
+      for (let x = -b.xMax; x <= b.xMax; x += 5) for (const z of [b.zMin, b.zMax]) m.add(x, H(x, z), z, 1.4, 0xe8c56a);
+      for (let z = b.zMin; z <= b.zMax; z += 5) for (const x of [-b.xMax, b.xMax]) m.add(x, H(x, z), z, 1.4, 0xe8c56a);
+    };
     this.stage.cam.lookAt(0, -40, 0.3, 160, 0.35);
     this.selection.onChange(() => this.sound.click());
     addEventListener('keydown', (e) => {
