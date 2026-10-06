@@ -1,0 +1,12 @@
+ts	phase	decision	why	evidence	result
+2026-10-06T14:20	design	Struct-of-arrays soldiers; UnitState objects implement UnitView directly	view() must be cheap and return live arrays; 40 units are fine as objects	types.ts contract	view() allocates nothing
+2026-10-06T14:20	design	Direct-indexed uniform grid (2 m cells) rebuilt each tick in index order	hashed buckets can double-visit; index-order rebuild keeps iteration deterministic	grid.ts	used by separation, target search, projectile hits
+2026-10-06T14:25	design	Bilinear HeightField cache (4 m) for projectile ground and morale height	terrain.height measured 0.17 us/call, too slow per projectile per tick	scratchpad tcost.ts	units still use exact terrain.slope for speed
+2026-10-06T14:40	tune	DAMAGE_SCALE 0.5, morale base leadership+10	first duels routed in 5 s; Rome II melee lasts tens of seconds	duel.ts hastati vs warband 6 s -> 18-50 s	kept
+2026-10-06T14:55	fix	Charges arm for 2 s after the anchor stops; charging men ram without arrival slowdown	no charge event fired: anchor halted before men reached contact, men decelerated into contact	brace2.ts per-tick trace	charge events fire, impact lands
+2026-10-06T15:00	fix	Flank/rear judged from attacking unit centroid, not soldier position	melee blob wrap-around counted frontal fights as flank hits	rear.ts trace flank=40 in a frontal fight	frontal fights read 0 flank
+2026-10-06T15:05	perf	Separation reads per-soldier radius/mass arrays and visits only cells overlapping the contact disc	profile: separate 36% of step	cpuprofile	6400 men: mean 4.4 -> 2.4 ms/tick
+2026-10-06T15:10	tune	Impact strike and brace counter-strikes at full damage; triarii stats untouched	brace-disabled mutation survived; charge did no damage under DAMAGE_SCALE	mutate.py	brace and impact mutations now caught
+2026-10-06T15:12	tune	Warband MA 40 MD 26 hp 105 charge 24 leadership 48	hastati won duels 22 vs 80 losses	duel.ts 10 seeds	hastati still win, losses ~2:1; mirror matches show no side bias
+2026-10-06T15:20	fix	Cohesion: men fight only enemies within leash (5 m inf, 9 m cav) of their slot; halt and fight-end re-form at centroid	coordinator saw units dissolving into 30-60 m scatters	cohesion test failed first (25% of a unit far), passes after	all tests green
+2026-10-06T15:25	perf	Accept vitest-measured perf as a loose bound (<15 ms), report node numbers	vitest workers run ~2x slower and in parallel with other files	bench2.ts melee mean 3.5 ms p95 4.5 ms	perf test reports both

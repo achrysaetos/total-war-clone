@@ -68,6 +68,8 @@ export interface DeployedUnit {
   /** Radians. 0 faces +z. */
   readonly facing: number;
   readonly files?: number;
+  /** Overrides def.men, for unit size scaling. */
+  readonly men?: number;
 }
 
 export interface ArmySetup {
@@ -111,6 +113,8 @@ export interface SoldierView {
   readonly unit: Uint16Array;
   /** 0 = dead (body stays on field), 1 = alive. */
   readonly alive: Uint8Array;
+  /** 1 = fled off the map edge (alive is 0 too). The renderer should hide these, not draw a body. */
+  readonly left?: Uint8Array;
 }
 
 export interface ProjectileView {

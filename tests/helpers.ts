@@ -1,0 +1,49 @@
+import { Battle } from '../src/sim/battle';
+import { BattleAI } from '../src/sim/ai';
+import type { BattleSetup, Command, DeployedUnit, Side, UnitView } from '../src/sim/types';
+import { DT } from '../src/sim/types';
+
+export const PI = 3.141592653589793;
+
+/** Side 0 (Rome) units first, then side 1 (Gaul). Unit indices follow that order. */
+export function duel(seed: number, rome: DeployedUnit[], gaul: DeployedUnit[]): Battle {
+  const setup: BattleSetup = {
+    seed,
+    mapSeed: 7,
+    halfSize: 400,
+    timeLimit: 600,
+    armies: [
+      { faction: 'rome', units: rome, general: -1 },
+      { faction: 'gaul', units: gaul, general: -1 },
+    ],
+  };
+  return new Battle(setup);
+}
+
+export const attack = (side: Side, unit: number, target: number, run: boolean): Command => ({
+  type: 'order',
+  side,
+  units: [unit],
+  order: { kind: 'attack', target, run },
+});
+
+/** Steps until `until` returns true or `seconds` of sim time pass. Returns the sim time reached. */
+export function runFor(b: Battle, seconds: number, until: () => boolean = () => false, commands: Command[] = []): number {
+  const ticks = Math.round(seconds / DT);
+  b.step(commands);
+  for (let t = 1; t < ticks && !until() && !b.view().result; t++) b.step([]);
+  return b.view().seconds;
+}
+
+export const unit = (b: Battle, index: number): UnitView => b.view().units[index];
+export const lost = (u: UnitView): number => u.startMen - u.alive;
+export const fleeing = (u: UnitView): boolean => u.moraleState === 'routing' || u.moraleState === 'shattered' || u.gone;
+
+export function runAiBattle(b: Battle, maxTicks = Infinity, onTick?: (b: Battle) => void): void {
+  const ais = [new BattleAI(0), new BattleAI(1)];
+  for (let t = 0; t < maxTicks && !b.view().result; t++) {
+    const v = b.view();
+    b.step([...ais[0].think(v, b), ...ais[1].think(v, b)]);
+    onTick?.(b);
+  }
+}

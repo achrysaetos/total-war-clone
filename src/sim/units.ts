@@ -52,8 +52,8 @@ export const UNITS: readonly UnitDef[] = [
   },
   {
     id: 'gaul_warband', name: 'Sword Warband', faction: 'gaul', cls: 'infantry', role: 'sword',
-    men: 160, hp: 95, meleeAttack: 36, meleeDefense: 22, weaponDamage: 30, apDamage: 6, chargeBonus: 20,
-    armor: 25, shield: 35, leadership: 46, ...INF,
+    men: 160, hp: 105, meleeAttack: 40, meleeDefense: 26, weaponDamage: 32, apDamage: 6, chargeBonus: 24,
+    armor: 25, shield: 35, leadership: 48, ...INF,
     attributes: ['frighten'], models: ['gaul_swordsman'], cost: 360,
     description: 'Fierce tribal swordsmen with long oval shields who hit hard on the charge.',
   },
