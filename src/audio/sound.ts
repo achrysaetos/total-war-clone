@@ -104,6 +104,23 @@ export class Sound {
     }
   }
 
+  /** Brass chord rising for victory, falling minor for defeat. */
+  stinger(victory: boolean): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t0 = ctx.currentTime + 0.1;
+    const notes = victory ? [[130.8, 164.8, 196], [146.8, 185, 220], [196, 246.9, 293.7]] : [[146.8, 174.6, 220], [130.8, 155.6, 196], [110, 130.8, 164.8]];
+    notes.forEach((chord, k) => chord.forEach((f) => {
+      const t = t0 + k * 0.7;
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+      const lp = this.filter('lowpass', 1100, 1);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05, t + 0.12);
+      g.gain.setValueAtTime(0.05, t + (k === 2 ? 1.6 : 0.55)); g.gain.exponentialRampToValueAtTime(0.0001, t + (k === 2 ? 2.4 : 0.75));
+      o.connect(lp).connect(g).connect(this.master);
+      o.start(t); o.stop(t + 2.5);
+    }));
+  }
+
   click(): void {
     if (!this.ctx) return;
     const ctx = this.ctx, t = ctx.currentTime;

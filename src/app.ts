@@ -246,6 +246,7 @@ export class App {
     this.phase = { kind: 'results', choice };
     if (!this.session.isReplay) this.lastLog = [...this.session.log];
     const view = this.session.view;
+    this.sound.stinger(choice.spectate || view.result?.winner === this.session.playerSide);
     this.hud?.destroy();
     this.hud = null;
     this.help?.remove();
