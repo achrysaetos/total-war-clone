@@ -4,3 +4,5 @@ dist
 art/out
 shots
 *.blend1
+__pycache__/
+*.pyc
