@@ -108,6 +108,7 @@ export class BattleRenderer {
   private readonly projectiles: Projectiles;
   private readonly particles: Particles;
   private lastSeconds = 0;
+  private trampleAt = 0;
   private readonly frustum = new THREE.Frustum();
   private readonly projScreen = new THREE.Matrix4();
   private readonly sphere = new THREE.Sphere();
@@ -132,6 +133,8 @@ export class BattleRenderer {
       if (!this.crowds.has(id)) this.crowds.set(id, new ModelCrowd(await loadModel(id), capacity.get(id)!, this.stage.scene));
     }));
     this.unitModels = units.map((u) => u.def.models.map((id) => this.crowds.get(id)!));
+    this.stage.world.clearTrample();
+    this.trampleAt = 0;
     this.ready = true;
   }
 
@@ -188,6 +191,18 @@ export class BattleRenderer {
     const dt = Math.min(0.1, Math.max(0, seconds - this.lastSeconds));
     this.lastSeconds = seconds;
     if (!session.paused) this.particles.update(view, H, seconds, dt, innerHeight);
+    if (view.seconds - this.trampleAt >= 1) {
+      const span = view.seconds - this.trampleAt;
+      this.trampleAt = view.seconds;
+      for (let i = 0; i < s.count; i += 2) {
+        const an = s.anim[i];
+        if (!s.alive[i] || (an !== Anim.Run && an !== Anim.Attack && an !== Anim.Walk)) continue;
+        const cav = view.units[s.unit[i]].def.cls === 'cavalry';
+        const w = (an === Anim.Attack ? 18 : an === Anim.Run ? 9 : 2.5) * (cav ? 2 : 1) * Math.min(span, 5);
+        this.stage.world.trample(s.x[i], s.z[i], cav ? 2 : 1.4, w);
+      }
+      this.stage.world.flushTrample();
+    }
     this.stats = stats;
   }
 }

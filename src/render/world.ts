@@ -35,6 +35,8 @@ export const LIGHTING: Record<'golden' | 'midday' | 'overcast', Lighting> = {
 
 const HM_SIZE = 1024;
 export const HM_EXTENT = 1600;
+const TRAMPLE_SIZE = 1024;
+export const TRAMPLE_EXTENT = 1024;
 
 const NOISE_GLSL = /* glsl */ `
 float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
@@ -56,10 +58,14 @@ export class World {
   private readonly grass: THREE.InstancedMesh;
   private readonly grassOrigin = { value: new THREE.Vector2() };
   readonly terrainMeshes: THREE.Mesh[] = [];
+  private readonly trampleData = new Uint8Array(TRAMPLE_SIZE * TRAMPLE_SIZE);
+  readonly trampleTex = new THREE.DataTexture(this.trampleData, TRAMPLE_SIZE, TRAMPLE_SIZE, THREE.RedFormat, THREE.UnsignedByteType);
 
   constructor(readonly scene: THREE.Scene, private readonly renderer: THREE.WebGLRenderer, mapSeed: number, readonly lighting: Lighting) {
     this.terrain = makeTerrain(mapSeed);
     this.heightTex = this.bakeHeight();
+    this.trampleTex.magFilter = this.trampleTex.minFilter = THREE.LinearFilter;
+    this.trampleTex.needsUpdate = true;
     this.groundTex = this.bakeGround(mapSeed);
 
     this.skyMat = this.makeSkyMaterial();
@@ -190,13 +196,15 @@ export class World {
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.detailTex = { value: detailTex };
       sh.uniforms.groundTex = { value: this.groundTex };
+      sh.uniforms.trampleTex = { value: this.trampleTex };
+      sh.uniforms.trampleExtent = { value: TRAMPLE_EXTENT };
       sh.uniforms.extent = { value: HM_EXTENT };
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNrm;')
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed,1.)).xyz; vWNrm = normalize(mat3(modelMatrix) * objectNormal);')
         .replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_NORMALMAP\nvNormalMapUv = (modelMatrix * vec4(position,1.)).xz * .35;\n#endif');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vWPos; varying vec3 vWNrm; uniform sampler2D detailTex, groundTex; uniform float extent;`)
+        .replace('#include <common>', `#include <common>\nvarying vec3 vWPos; varying vec3 vWNrm; uniform sampler2D detailTex, groundTex, trampleTex; uniform float extent, trampleExtent;`)
         .replace('#include <color_fragment>', `#include <color_fragment>
           vec2 wp = vWPos.xz;
           float mid = texture2D(detailTex, wp * .013).r, small = texture2D(detailTex, wp * .11).r;
@@ -206,6 +214,9 @@ export class World {
           vec3 lush = vec3(.16,.21,.07), dry = vec3(.46,.38,.18), dirt = vec3(.33,.26,.17), rock = vec3(.42,.40,.36);
           vec3 c = mix(lush, dry, g.r) * (.8 + g.g * .4);
           c = mix(c, dirt, g.b * .6 + smoothstep(.75,.9, 1. - mid) * .3);
+          vec2 tuv = wp / trampleExtent + .5;
+          float churn = texture2D(trampleTex, tuv).r * step(abs(tuv.x - .5), .5) * step(abs(tuv.y - .5), .5);
+          c = mix(c, vec3(.24,.19,.13) * (.8 + small * .4), smoothstep(.02, .3, churn) * .85);
           float slope = 1. - vWNrm.y;
           c = mix(c, rock, smoothstep(.22,.42, slope + (small-.5)*.15));
           c = mix(c, vec3(.86,.88,.92), smoothstep(330., 420., vWPos.y + mid*80.) * .8);
@@ -254,10 +265,10 @@ export class World {
     mesh.receiveShadow = true;
     const mat = mesh.material as THREE.MeshStandardMaterial;
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uTime: this.time, origin: this.grassOrigin, heightTex: { value: this.heightTex }, groundTex: { value: this.groundTex }, patchSize: { value: PATCH }, extent: { value: HM_EXTENT } });
+      Object.assign(sh.uniforms, { uTime: this.time, origin: this.grassOrigin, heightTex: { value: this.heightTex }, groundTex: { value: this.groundTex }, trampleTex: { value: this.trampleTex }, trampleExtent: { value: TRAMPLE_EXTENT }, patchSize: { value: PATCH }, extent: { value: HM_EXTENT } });
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>
-          attribute vec4 blade; uniform float uTime, patchSize, extent; uniform vec2 origin; uniform sampler2D heightTex, groundTex;
+          attribute vec4 blade; uniform float uTime, patchSize, extent; uniform vec2 origin; uniform sampler2D heightTex, groundTex, trampleTex; uniform float trampleExtent;
           varying vec3 vGrassCol; varying float vTip;
           ${NOISE_GLSL}`)
         .replace('#include <begin_vertex>', `
@@ -269,7 +280,8 @@ export class World {
           vec2 huv = wpos / extent + .5;
           vec3 g = texture2D(groundTex, huv).rgb;
           float clump = g.g;
-          float hgt = blade.w * (0.18 + clump * 0.5) * fade * (1. - g.b * .7);
+          float churn = texture2D(trampleTex, wpos / trampleExtent + .5).r;
+          float hgt = blade.w * (0.18 + clump * 0.5) * fade * (1. - g.b * .7) * (1. - smoothstep(.02, .25, churn) * .9);
           float c = cos(blade.z), s = sin(blade.z);
           vec3 p = position * vec3(1., hgt, 1.);
           p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
@@ -322,6 +334,24 @@ export class World {
       this.scene.add(mesh);
     }));
   }
+
+  /** Marks ground as churned under feet and hooves. `strength` is per call, in 0..255 units. */
+  trample(x: number, z: number, radius: number, strength: number): void {
+    const S = TRAMPLE_SIZE, k = S / TRAMPLE_EXTENT;
+    const cx = (x / TRAMPLE_EXTENT + 0.5) * S, cz = (z / TRAMPLE_EXTENT + 0.5) * S;
+    const r = Math.max(1, radius * k);
+    for (let j = Math.floor(cz - r); j <= cz + r; j++) for (let i = Math.floor(cx - r); i <= cx + r; i++) {
+      if (i < 0 || j < 0 || i >= S || j >= S) continue;
+      const d = Math.hypot(i - cx, j - cz) / r;
+      if (d > 1) continue;
+      const o = j * S + i;
+      this.trampleData[o] = Math.min(255, this.trampleData[o] + strength * (1 - d));
+    }
+  }
+
+  flushTrample(): void { this.trampleTex.needsUpdate = true; }
+
+  clearTrample(): void { this.trampleData.fill(0); this.trampleTex.needsUpdate = true; }
 
   /** Keep the shadow frustum and grass patch centred on what the camera is looking at. */
   update(focus: THREE.Vector3, cameraHeight: number, seconds: number, grassAt: THREE.Vector3 = focus): void {
