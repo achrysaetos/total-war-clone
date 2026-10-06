@@ -8,9 +8,9 @@ The renderer draws thousands of soldiers per model with one instanced draw call 
 | File | Contents |
 | --- | --- |
 | `meta.json` | Model metadata, see below. |
-| `lod0.glb`, `lod1.glb` | Static mesh in the first frame of the `idle` clip. One mesh primitive per material. Y up, model faces +Z, feet at y = 0, meters. |
-| `lod0.pos.bin`, `lod1.pos.bin` | VAT positions. Little-endian float16, RGBA per texel, A unused. |
-| `lod0.nrm.bin`, `lod1.nrm.bin` | VAT normals. Same layout as positions. |
+| `lod0.glb`, `lod1.glb`, `lod2.glb` | Static mesh in the first frame of the `idle` clip. One mesh primitive per material. Y up, model faces +Z, feet at y = 0, meters. |
+| `lod0.pos.bin`, `lod1.pos.bin`, `lod2.pos.bin` | VAT positions. Little-endian float16, RGBA per texel, A unused. |
+| `lod0.nrm.bin`, `lod1.nrm.bin`, `lod2.nrm.bin` | VAT normals. Same layout as positions. |
 | `card.png` | 120×160 unit card portrait. Present only on the model listed first in a unit's `models`. |
 
 Every vertex of every primitive in a LOD glb carries a float attribute `_VID` (loaded by three.js as `_vid`). It holds that vertex's row index into the LOD's VAT, and it is unique across the whole LOD, not per primitive.
@@ -43,7 +43,8 @@ For LOD `n` with `vertexCount` vertices and `texWidth` from `meta.json`:
   },
   "lods": [
     { "file": "lod0", "vertexCount": 5800, "triangles": 7400, "texWidth": 2048 },
-    { "file": "lod1", "vertexCount": 900,  "triangles": 1100, "texWidth": 1024 }
+    { "file": "lod1", "vertexCount": 900,  "triangles": 1100, "texWidth": 1024 },
+    { "file": "lod2", "vertexCount": 260,  "triangles": 300,  "texWidth": 512 }
   ]
 }
 ```
@@ -55,5 +56,6 @@ Mounts (`horse`) use the same clip names. Their `attack` is a rear or kick.
 ## Budgets
 
 - LOD0: at most 8,000 triangles per soldier including kit. Used within about 30 m of the camera.
-- LOD1: at most 1,200 triangles. Used for everything else.
+- LOD1: at most 1,200 triangles. Used from about 30 m to 90 m.
+- LOD2: at most 350 triangles, silhouette only (body, head, helmet, shield, weapon). Used beyond about 90 m and for most of a 6,000-man battle at the default camera. It must keep the unit's colours and silhouette readable.
 - `frameCount * rowsPerFrame` at most 4096 rows.

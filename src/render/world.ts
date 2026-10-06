@@ -1,0 +1,348 @@
+import * as THREE from 'three';
+import { makeTerrain, type Terrain, fbm } from '../sim/terrain';
+import { tileNoise, dataTexture, normalFromHeight, mulberry } from './textures';
+
+export interface Lighting {
+  readonly sunDir: THREE.Vector3;
+  readonly sunColor: THREE.Color;
+  readonly sunIntensity: number;
+  readonly zenith: THREE.Color;
+  readonly horizon: THREE.Color;
+  readonly fog: THREE.Color;
+  readonly fogDensity: number;
+  readonly exposure: number;
+  readonly cloudCover: number;
+}
+
+export const LIGHTING: Record<'golden' | 'midday' | 'overcast', Lighting> = {
+  golden: {
+    sunDir: new THREE.Vector3(-0.62, 0.3, -0.55).normalize(), sunColor: new THREE.Color(1.0, 0.78, 0.55), sunIntensity: 4.2,
+    zenith: new THREE.Color(0.07, 0.19, 0.48), horizon: new THREE.Color(0.95, 0.72, 0.5), fog: new THREE.Color(0.78, 0.66, 0.54),
+    fogDensity: 0.00045, exposure: 0.85, cloudCover: 0.5,
+  },
+  midday: {
+    sunDir: new THREE.Vector3(-0.35, 0.82, -0.45).normalize(), sunColor: new THREE.Color(1.0, 0.95, 0.88), sunIntensity: 4.0,
+    zenith: new THREE.Color(0.1, 0.28, 0.65), horizon: new THREE.Color(0.72, 0.8, 0.9), fog: new THREE.Color(0.72, 0.78, 0.84),
+    fogDensity: 0.0004, exposure: 0.75, cloudCover: 0.42,
+  },
+  overcast: {
+    sunDir: new THREE.Vector3(-0.4, 0.6, -0.5).normalize(), sunColor: new THREE.Color(0.85, 0.85, 0.88), sunIntensity: 1.6,
+    zenith: new THREE.Color(0.38, 0.42, 0.48), horizon: new THREE.Color(0.66, 0.67, 0.68), fog: new THREE.Color(0.6, 0.62, 0.64),
+    fogDensity: 0.0008, exposure: 1.0, cloudCover: 0.85,
+  },
+};
+
+const HM_SIZE = 1024;
+export const HM_EXTENT = 1600;
+
+const NOISE_GLSL = /* glsl */ `
+float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x), mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x), f.y); }
+float fbm2(vec2 p){ float s=0., a=.5; for(int i=0;i<5;i++){ s+=a*vn(p); p=p*2.03+vec2(1.7,9.2); a*=.5; } return s; }
+`;
+
+/** The static battlefield: sky, light, terrain, vegetation. Owns nothing about units. */
+export class World {
+  readonly terrain: Terrain;
+  readonly heightTex: THREE.DataTexture;
+  readonly groundTex: THREE.DataTexture;
+  readonly sun = new THREE.DirectionalLight();
+  readonly hemi = new THREE.HemisphereLight();
+  readonly time = { value: 0 };
+  private readonly sky: THREE.Mesh;
+  private readonly skyMat: THREE.ShaderMaterial;
+  private readonly grass: THREE.InstancedMesh;
+  private readonly grassOrigin = { value: new THREE.Vector2() };
+  readonly terrainMeshes: THREE.Mesh[] = [];
+
+  constructor(readonly scene: THREE.Scene, private readonly renderer: THREE.WebGLRenderer, mapSeed: number, readonly lighting: Lighting) {
+    this.terrain = makeTerrain(mapSeed);
+    this.heightTex = this.bakeHeight();
+    this.groundTex = this.bakeGround(mapSeed);
+
+    this.skyMat = this.makeSkyMaterial();
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 48, 24), this.skyMat);
+    this.sky.frustumCulled = false;
+    this.sky.renderOrder = -1;
+    scene.add(this.sky);
+    scene.fog = new THREE.FogExp2(lighting.fog, lighting.fogDensity);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), this.skyMat));
+    scene.environment = pmrem.fromScene(envScene, 0.03).texture;
+    scene.environmentIntensity = 0.5;
+
+    this.sun.color.copy(lighting.sunColor);
+    this.sun.intensity = lighting.sunIntensity;
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(4096, 4096);
+    this.sun.shadow.bias = -0.0003;
+    this.sun.shadow.normalBias = 0.04;
+    scene.add(this.sun, this.sun.target);
+    this.hemi.color.copy(lighting.zenith).lerp(new THREE.Color(1, 1, 1), 0.55);
+    this.hemi.groundColor.set(0x5a4a30);
+    this.hemi.intensity = 0.55;
+    scene.add(this.hemi);
+
+    this.buildTerrain();
+    this.grass = this.buildGrass();
+    scene.add(this.grass);
+    this.buildTrees(mapSeed);
+  }
+
+  height(x: number, z: number): number {
+    return this.terrain.height(x, z);
+  }
+
+  private bakeHeight(): THREE.DataTexture {
+    const data = new Float32Array(HM_SIZE * HM_SIZE);
+    for (let j = 0; j < HM_SIZE; j++) for (let i = 0; i < HM_SIZE; i++) {
+      const x = (i / (HM_SIZE - 1) - 0.5) * HM_EXTENT, z = (j / (HM_SIZE - 1) - 0.5) * HM_EXTENT;
+      data[j * HM_SIZE + i] = this.terrain.height(x, z);
+    }
+    const t = new THREE.DataTexture(data, HM_SIZE, HM_SIZE, THREE.RedFormat, THREE.FloatType);
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter;
+    t.needsUpdate = true;
+    return t;
+  }
+
+  /** R: dryness, G: brightness variation, B: dirt patches. Shared by terrain and grass so they match. */
+  private bakeGround(seed: number): THREE.DataTexture {
+    const S = 1024;
+    const data = new Uint8Array(S * S * 4);
+    const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+      const x = (i / (S - 1) - 0.5) * HM_EXTENT, z = (j / (S - 1) - 0.5) * HM_EXTENT;
+      const dry = sm(0.36, 0.64, fbm(x * 0.011, z * 0.011, seed + 201, 4) + (fbm(x * 0.13, z * 0.13, seed + 202, 2) - 0.5) * 0.5);
+      const bright = fbm(x * 0.08, z * 0.08, seed + 203, 3);
+      const dirt = sm(0.68, 0.84, fbm(x * 0.02 + 7, z * 0.02, seed + 204, 4));
+      const o = (j * S + i) * 4;
+      data[o] = dry * 255; data[o + 1] = bright * 255; data[o + 2] = dirt * 255; data[o + 3] = 255;
+    }
+    const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+    t.needsUpdate = true;
+    return t;
+  }
+
+  private makeSkyMaterial(): THREE.ShaderMaterial {
+    const L = this.lighting;
+    return new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: {
+        sunDir: { value: L.sunDir }, uTime: this.time, zenith: { value: L.zenith }, horizon: { value: L.horizon },
+        sunColor: { value: L.sunColor }, cover: { value: L.cloudCover },
+      },
+      vertexShader: `varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position = p.xyww; }`,
+      fragmentShader: `
+        varying vec3 vDir; uniform vec3 sunDir, zenith, horizon, sunColor; uniform float uTime, cover;
+        ${NOISE_GLSL}
+        void main(){
+          vec3 d = normalize(vDir);
+          float y = max(d.y, 0.);
+          vec3 col = mix(horizon, zenith, pow(y, .55));
+          float sd = max(dot(d, normalize(sunDir)), 0.);
+          col += sunColor * (pow(sd, 5.) * .45 + pow(sd, 64.) * .6) + vec3(1.,.95,.85) * pow(sd, 1200.) * 40.;
+          vec2 uv = d.xz / (d.y + .1) * 1.6 + vec2(uTime * .006, uTime * .002);
+          float c1 = fbm2(uv * .9), c2 = fbm2(uv * 2.7 + 3.1);
+          float density = c1 * .7 + c2 * .4;
+          float cov = smoothstep(1. - cover - .12, 1. - cover + .22, density) * smoothstep(0., .14, d.y);
+          float lightness = clamp(.45 + (c2 - c1) * 1.4 + pow(sd, 3.) * .7, .15, 1.4);
+          vec3 cloudCol = mix(zenith * .6 + horizon * .35, sunColor * 1.05 + .1, lightness);
+          col = mix(col, cloudCol, cov * .92);
+          col = mix(col, horizon * .97, smoothstep(.07, -.03, d.y));
+          gl_FragColor = vec4(col, 1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+  }
+
+  private buildTerrain(): void {
+    const N = 512;
+    const det = tileNoise(512, 8, 11, 5);
+    const detailTex = dataTexture(512, (_x, _y, i) => { const v = det[i] * 255; return [v, v, v, 255]; });
+    const fine = tileNoise(256, 16, 23, 3);
+    const normalTex = normalFromHeight(fine, 256, 6);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, normalMap: normalTex, normalScale: new THREE.Vector2(0.6, 0.6) });
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.detailTex = { value: detailTex };
+      sh.uniforms.groundTex = { value: this.groundTex };
+      sh.uniforms.extent = { value: HM_EXTENT };
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNrm;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed,1.)).xyz; vWNrm = normalize(mat3(modelMatrix) * objectNormal);')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_NORMALMAP\nvNormalMapUv = (modelMatrix * vec4(position,1.)).xz * .35;\n#endif');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>\nvarying vec3 vWPos; varying vec3 vWNrm; uniform sampler2D detailTex, groundTex; uniform float extent;`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          vec2 wp = vWPos.xz;
+          float mid = texture2D(detailTex, wp * .013).r, small = texture2D(detailTex, wp * .11).r;
+          vec2 guv = wp / extent + .5;
+          float inside = step(abs(guv.x - .5), .5) * step(abs(guv.y - .5), .5);
+          vec3 g = mix(vec3(.6, .5, .1), texture2D(groundTex, guv).rgb, inside);
+          vec3 lush = vec3(.15,.21,.06), dry = vec3(.47,.38,.17), dirt = vec3(.33,.26,.17), rock = vec3(.42,.40,.36);
+          vec3 c = mix(lush, dry, g.r) * (.8 + g.g * .4);
+          c = mix(c, dirt, g.b * .6 + smoothstep(.75,.9, 1. - mid) * .3);
+          float slope = 1. - vWNrm.y;
+          c = mix(c, rock, smoothstep(.22,.42, slope + (small-.5)*.15));
+          c = mix(c, vec3(.86,.88,.92), smoothstep(330., 420., vWPos.y + mid*80.) * .8);
+          c *= .78 + small * .44;
+          diffuseColor.rgb *= c;`);
+    };
+
+    const inner = new THREE.PlaneGeometry(HM_EXTENT, HM_EXTENT, N, N).rotateX(-Math.PI / 2);
+    this.displace(inner);
+    const innerMesh = new THREE.Mesh(inner, mat);
+    innerMesh.receiveShadow = true;
+
+    const outer = new THREE.PlaneGeometry(14000, 14000, 220, 220).rotateX(-Math.PI / 2);
+    this.displace(outer, HM_EXTENT / 2 - 40);
+    const outerMesh = new THREE.Mesh(outer, mat);
+    for (const m of [innerMesh, outerMesh]) { this.scene.add(m); this.terrainMeshes.push(m); }
+  }
+
+  /** Writes heights. Outer ring vertices inside the inner patch drop below it so they never z-fight. */
+  private displace(geo: THREE.PlaneGeometry, hideInside = 0): void {
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i);
+      const inside = hideInside > 0 && Math.abs(x) < hideInside && Math.abs(z) < hideInside;
+      p.setY(i, this.terrain.height(x, z) - (inside ? 3 : 0));
+    }
+    geo.computeVertexNormals();
+  }
+
+  private buildGrass(): THREE.InstancedMesh {
+    const blade = new THREE.BufferGeometry();
+    const w = 0.022, pts: [number, number][] = [[-w, 0], [w, 0], [-w * 0.75, 0.3], [w * 0.75, 0.3], [-w * 0.4, 0.6], [w * 0.4, 0.6], [0, 0.85]];
+    blade.setAttribute('position', new THREE.Float32BufferAttribute(pts.flatMap(([x, y]) => [x, y, y * y * 0.15]), 3));
+    blade.setAttribute('normal', new THREE.Float32BufferAttribute(pts.flatMap(() => [0, 1, 0]), 3));
+    blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6]);
+    const COUNT = 600_000, PATCH = 90;
+    const mesh = new THREE.InstancedMesh(blade, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide }), COUNT);
+    const offs = new Float32Array(COUNT * 4);
+    const rnd = mulberry(77);
+    for (let i = 0; i < COUNT; i++) {
+      offs[i * 4] = rnd() * PATCH; offs[i * 4 + 1] = rnd() * PATCH;
+      offs[i * 4 + 2] = rnd() * Math.PI * 2; offs[i * 4 + 3] = 0.55 + rnd() * 0.9;
+    }
+    blade.setAttribute('blade', new THREE.InstancedBufferAttribute(offs, 4));
+    mesh.frustumCulled = false;
+    mesh.receiveShadow = true;
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    mat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, { uTime: this.time, origin: this.grassOrigin, heightTex: { value: this.heightTex }, groundTex: { value: this.groundTex }, patchSize: { value: PATCH }, extent: { value: HM_EXTENT } });
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', `#include <common>
+          attribute vec4 blade; uniform float uTime, patchSize, extent; uniform vec2 origin; uniform sampler2D heightTex, groundTex;
+          varying vec3 vGrassCol; varying float vTip;
+          ${NOISE_GLSL}`)
+        .replace('#include <begin_vertex>', `
+          vec2 cell = origin - mod(origin, patchSize);
+          vec2 wpos = cell + blade.xy;
+          wpos += patchSize * step(wpos, origin - patchSize * .5) - patchSize * step(origin + patchSize * .5, wpos);
+          float dist = length(wpos - origin);
+          float fade = 1. - smoothstep(patchSize * .3, patchSize * .5, dist);
+          vec2 huv = wpos / extent + .5;
+          vec3 g = texture2D(groundTex, huv).rgb;
+          float clump = g.g;
+          float hgt = blade.w * (0.18 + clump * 0.5) * fade * (1. - g.b * .7);
+          float c = cos(blade.z), s = sin(blade.z);
+          vec3 p = position * vec3(1., hgt, 1.);
+          p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+          float wind = sin(uTime * 1.7 + wpos.x * .21 + wpos.y * .13) * .5 + sin(uTime * 3.3 + wpos.x * 1.1) * .18;
+          p.xz += vec2(.7, .5) * wind * position.y * position.y * .5 * hgt;
+          float ground = texture2D(heightTex, huv).r;
+          vec3 transformed = vec3(wpos.x, ground, wpos.y) + p;
+          vTip = position.y;
+          vGrassCol = mix(vec3(.15,.21,.06), vec3(.5,.41,.18), g.r) * (.8 + g.g * .4) * (.85 + fract(blade.z * 7.3) * .3);`)
+        .replace('#include <project_vertex>', 'vec4 mvPosition = viewMatrix * vec4(transformed, 1.0); gl_Position = projectionMatrix * mvPosition;')
+        .replace('#include <worldpos_vertex>', 'vec4 worldPosition = vec4(transformed, 1.0);');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vGrassCol; varying float vTip;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vGrassCol * (.65 + vTip * .55);');
+    };
+    return mesh;
+  }
+
+  private buildTrees(seed: number): void {
+    const rnd = mulberry(seed * 13 + 5);
+    const cypress = new THREE.SphereGeometry(1, 9, 14);
+    const pine = new THREE.SphereGeometry(1, 12, 8);
+    const jitter = (g: THREE.BufferGeometry, k: number, taper: number) => {
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        const n = 1 + (fbm(x * 3 + y * 4 + 10, z * 3 + y, 3, 3) - 0.5) * k;
+        const t = 1 - Math.max(0, y) * taper;
+        p.setXYZ(i, x * n * t, y, z * n * t);
+      }
+      g.computeVertexNormals();
+      return g;
+    };
+    jitter(cypress, 0.5, 0.55);
+    jitter(pine, 0.7, 0.0);
+    pine.scale(1, 0.38, 1);
+    const trunkGeo = new THREE.CylinderGeometry(0.12, 0.22, 1, 6).translate(0, 0.5, 0);
+    const leafMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.09, 0.15, 0.06), roughness: 0.9 });
+    const pineMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.12, 0.19, 0.08), roughness: 0.9 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.24, 0.17, 0.11), roughness: 0.95 });
+
+    type Tree = { x: number; z: number; kind: 0 | 1; s: number };
+    const trees: Tree[] = [];
+    for (let i = 0; i < 9000 && trees.length < 2600; i++) {
+      const x = (rnd() - 0.5) * 3200, z = (rnd() - 0.5) * 3200;
+      const r = Math.sqrt(x * x + z * z);
+      const grove = fbm(x * 0.004 + 40, z * 0.004 - 20, seed + 3, 4);
+      const clear = Math.abs(z) < 140 && Math.abs(x) < 420;
+      if (clear || grove < 0.56 - Math.min(0.12, r / 9000) || this.terrain.height(x, z) > 240) continue;
+      trees.push({ x, z, kind: rnd() < 0.62 ? 0 : 1, s: 0.8 + rnd() * 0.5 });
+    }
+    for (let i = 0; i < 26; i++) trees.push({ x: -330 + i * 9 + rnd() * 2, z: -190 + rnd(), kind: 0, s: 1 });
+
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    for (const kind of [0, 1] as const) {
+      const list = trees.filter((t) => t.kind === kind);
+      const crowns = new THREE.InstancedMesh(kind === 0 ? cypress : pine, kind === 0 ? leafMat : pineMat, list.length);
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, list.length);
+      const tint = new THREE.Color();
+      list.forEach((t, i) => {
+        const y = this.terrain.height(t.x, t.z);
+        q.setFromAxisAngle(up, rnd() * 6.28);
+        if (kind === 0) {
+          const h = 5.5 * t.s;
+          m4.compose(new THREE.Vector3(t.x, y + h * 0.95, t.z), q, new THREE.Vector3(1.2 * t.s, h, 1.2 * t.s));
+          crowns.setMatrixAt(i, m4);
+          m4.compose(new THREE.Vector3(t.x, y - 0.2, t.z), q, new THREE.Vector3(1, 1.2, 1));
+        } else {
+          const h = 9 * t.s;
+          m4.compose(new THREE.Vector3(t.x, y + h, t.z), q, new THREE.Vector3(4.2 * t.s, 4.2 * t.s, 4.2 * t.s));
+          crowns.setMatrixAt(i, m4);
+          m4.compose(new THREE.Vector3(t.x, y - 0.2, t.z), q, new THREE.Vector3(1.4, h, 1.4));
+        }
+        trunks.setMatrixAt(i, m4);
+        crowns.setColorAt(i, tint.setScalar(0.75 + rnd() * 0.5));
+      });
+      for (const m of [crowns, trunks]) { m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); this.scene.add(m); }
+    }
+  }
+
+  /** Keep the shadow frustum and grass patch centred on what the camera is looking at. */
+  update(focus: THREE.Vector3, cameraHeight: number, seconds: number, grassAt: THREE.Vector3 = focus): void {
+    this.time.value = seconds;
+    this.grassOrigin.value.set(grassAt.x, grassAt.z);
+    this.grass.visible = cameraHeight < 140;
+    const span = THREE.MathUtils.clamp(cameraHeight * 1.6, 25, 260);
+    const cam = this.sun.shadow.camera;
+    cam.left = -span; cam.right = span; cam.top = span; cam.bottom = -span; cam.near = 1; cam.far = 1500;
+    cam.updateProjectionMatrix();
+    const texel = (span * 2) / this.sun.shadow.mapSize.x;
+    const fx = Math.round(focus.x / texel) * texel, fz = Math.round(focus.z / texel) * texel;
+    this.sun.target.position.set(fx, focus.y, fz);
+    this.sun.position.set(fx, focus.y, fz).addScaledVector(this.lighting.sunDir, 600);
+    this.sun.target.updateMatrixWorld();
+  }
+}

@@ -47,7 +47,7 @@ export function makeTerrain(seed: number): Terrain {
     const field = (fbm(x * 0.006 + 11, z * 0.006 + 3, seed, 4) - 0.5) * 22;
     const ridge = (fbm(x * 0.0025 + 5, z * 0.0025 + 9, seed + 7, 3) - 0.45) * 40 * smoothstep(250, 600, r);
     const detail = (fbm(x * 0.05, z * 0.05, seed + 31, 3) - 0.5) * 0.8;
-    const mountains = Math.max(0, r - 1300) * 0.25 * (0.5 + fbm(x * 0.002, z * 0.002, seed + 57, 4));
+    const mountains = Math.max(0, r - 1700) * 0.12 * (0.4 + fbm(x * 0.0015, z * 0.0015, seed + 57, 4));
     return field + ridge + detail + mountains;
   };
   const e = 1;
