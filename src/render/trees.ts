@@ -99,3 +99,20 @@ export function olive(seed: number): THREE.BufferGeometry {
 }
 
 export const TREE_KINDS = [stonePine, cypress, olive] as const;
+
+/** Distant stand-in: one squashed blob per canopy plus a trunk, ~60 triangles. */
+export function treeLow(kind: number, seed: number): THREE.BufferGeometry {
+  const rnd = mulberry(seed);
+  const leaf = [new THREE.Color(0.045, 0.085, 0.025), new THREE.Color(0.025, 0.05, 0.02), new THREE.Color(0.08, 0.1, 0.05)][kind];
+  const parts: THREE.BufferGeometry[] = [];
+  if (kind === 0) {
+    const g = clump(rnd, 4.6, 0.36, leaf, seed, 0); g.translate(0, 10.4, 0); parts.push(g);
+    parts.push(trunk([new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0, 9, 0)], 0.32, 0.18, new THREE.Color(0.075, 0.05, 0.035)));
+  } else if (kind === 1) {
+    const g = clump(rnd, 1.1, 5.2, leaf, seed, 0, 0.12); g.translate(0, 6.4, 0); parts.push(g);
+  } else {
+    const g = clump(rnd, 1.9, 0.75, leaf, seed, 0); g.translate(0, 2.6, 0); parts.push(g);
+    parts.push(trunk([new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, 2, 0)], 0.22, 0.12, new THREE.Color(0.09, 0.075, 0.055)));
+  }
+  return mergeGeometries(parts);
+}

@@ -40,7 +40,7 @@ export class Stage {
     const grassAt = new THREE.Vector3(c.x + (t.x - c.x) * 0.5, 0, c.z + (t.z - c.z) * 0.5);
     const toward = new THREE.Vector3(t.x - c.x, 0, t.z - c.z);
     if (toward.length() > 30) grassAt.set(c.x, 0, c.z).addScaledVector(toward.normalize(), 30);
-    this.world.update(t, c.y - t.y, seconds, grassAt);
+    this.world.update(t, c.y - t.y, seconds, grassAt, c);
     this.renderer.render(this.scene, this.cam.camera);
     if (dt > 0) this.frameTimes.push(dt * 1000);
     if (this.frameTimes.length > 120) this.frameTimes.shift();

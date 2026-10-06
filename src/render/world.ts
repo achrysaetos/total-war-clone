@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { makeTerrain, type Terrain, fbm } from '../sim/terrain';
 import { tileNoise, dataTexture, normalFromHeight, mulberry } from './textures';
-import { TREE_KINDS } from './trees';
+import { TREE_KINDS, treeLow } from './trees';
 
 export interface Lighting {
   readonly sunDir: THREE.Vector3;
@@ -330,20 +330,48 @@ export class World {
     for (let i = 0; i < 24; i++) trees.push({ x: -330 + i * 9 + rnd() * 2, z: -200 + rnd(), kind: 1, s: 1 });
     for (let i = 0; i < 40; i++) trees.push({ x: 250 + rnd() * 120, z: 170 + rnd() * 80, kind: 2, s: 0.9 + rnd() * 0.3 });
 
+    const lows = TREE_KINDS.map((_, k) => treeLow(k, seed * 31 + k));
+    const TILE = 200;
+    const tiles = new Map<string, Tree[]>();
+    for (const t of trees) {
+      const key = `${Math.floor(t.x / TILE)},${Math.floor(t.z / TILE)}`;
+      tiles.set(key, [...(tiles.get(key) ?? []), t]);
+    }
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-    geos.forEach((variants, kind) => variants.forEach((geo, v) => {
-      const list = trees.filter((t, i) => t.kind === kind && i % VARIANTS === v);
-      if (!list.length) return;
-      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
-      list.forEach((t, i) => {
-        q.setFromAxisAngle(up, rnd() * 6.28);
-        m4.compose(new THREE.Vector3(t.x, this.terrain.height(t.x, t.z), t.z), q, new THREE.Vector3(t.s, t.s, t.s));
-        mesh.setMatrixAt(i, m4);
+    for (const [key, list] of tiles) {
+      const [tx, tz] = key.split(',').map(Number);
+      const center = new THREE.Vector3((tx + 0.5) * TILE, 0, (tz + 0.5) * TILE);
+      center.y = this.terrain.height(center.x, center.z);
+      const hi: THREE.InstancedMesh[] = [], lo: THREE.InstancedMesh[] = [];
+      TREE_KINDS.forEach((_, kind) => {
+        for (let v = 0; v <= VARIANTS; v++) {
+          const sub = list.filter((t) => t.kind === kind && (v === VARIANTS || trees.indexOf(t) % VARIANTS === v));
+          if (!sub.length) continue;
+          const isLow = v === VARIANTS;
+          const mesh = new THREE.InstancedMesh(isLow ? lows[kind] : geos[kind][v], mat, sub.length);
+          sub.forEach((t, i) => {
+            q.setFromAxisAngle(up, ((t.x * 13.7 + t.z * 7.1) % 6.28));
+            m4.compose(new THREE.Vector3(t.x, this.terrain.height(t.x, t.z), t.z), q, new THREE.Vector3(t.s, t.s, t.s));
+            mesh.setMatrixAt(i, m4);
+          });
+          mesh.castShadow = true; mesh.receiveShadow = !isLow;
+          mesh.computeBoundingSphere();
+          (isLow ? lo : hi).push(mesh);
+          this.scene.add(mesh);
+        }
       });
-      mesh.castShadow = true; mesh.receiveShadow = true;
-      mesh.computeBoundingSphere();
-      this.scene.add(mesh);
-    }));
+      this.treeTiles.push({ center, hi, lo });
+    }
+  }
+
+  private readonly treeTiles: { center: THREE.Vector3; hi: THREE.InstancedMesh[]; lo: THREE.InstancedMesh[] }[] = [];
+
+  private updateTrees(camera: THREE.Vector3): void {
+    for (const t of this.treeTiles) {
+      const near = t.center.distanceTo(camera) < 380;
+      for (const m of t.hi) m.visible = near;
+      for (const m of t.lo) m.visible = !near;
+    }
   }
 
   /** Marks ground as churned under feet and hooves. `strength` is per call, in 0..255 units. */
@@ -365,7 +393,8 @@ export class World {
   clearTrample(): void { this.trampleData.fill(0); this.trampleTex.needsUpdate = true; }
 
   /** Keep the shadow frustum and grass patch centred on what the camera is looking at. */
-  update(focus: THREE.Vector3, cameraHeight: number, seconds: number, grassAt: THREE.Vector3 = focus): void {
+  update(focus: THREE.Vector3, cameraHeight: number, seconds: number, grassAt: THREE.Vector3 = focus, camera?: THREE.Vector3): void {
+    if (camera) this.updateTrees(camera);
     this.time.value = seconds;
     this.grassOrigin.value.set(grassAt.x, grassAt.z);
     this.grass.visible = cameraHeight < 140;
