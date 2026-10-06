@@ -39,6 +39,7 @@ export class Hud {
   private readonly minimap: HTMLCanvasElement;
   private minimapBg: ImageData | null = null;
   private readonly toast: HTMLDivElement;
+  private readonly tip: HTMLDivElement;
   private lastDom = 0;
   private readonly v = new THREE.Vector3();
 
@@ -72,6 +73,7 @@ export class Hud {
     this.minimap.width = this.minimap.height = 220;
     this.minimap.onpointerdown = (e) => this.minimapClick(e);
     this.toast = el('div', 'toast', this.root);
+    this.tip = el('div', 'unit-tip', this.root);
     addEventListener('keydown', (e) => {
       if (!this.root.isConnected) return;
       if (e.target instanceof HTMLInputElement) return;
@@ -161,6 +163,7 @@ export class Hud {
   update(now: number): void {
     const view = this.session.view;
     this.updateBanners(view);
+    this.updateTip(view);
     if (now - this.lastDom < 100) return;
     this.lastDom = now;
     const [a, b] = view.strength;
@@ -201,6 +204,17 @@ export class Hud {
       b.hp.style.width = `${(100 * u.alive) / u.startMen}%`;
       b.root.dataset.morale = u.moraleState;
     }
+  }
+
+  private updateTip(view: BattleView): void {
+    const h = this.input.hover;
+    if (h === null) { this.tip.style.display = 'none'; return; }
+    const u = view.units[h];
+    const own = u.side === this.session.playerSide;
+    this.tip.style.display = 'block';
+    this.tip.className = `unit-tip ${own ? 'own' : 'enemy'}`;
+    this.tip.style.transform = `translate(${this.input.mouse.x + 16}px, ${this.input.mouse.y + 12}px)`;
+    this.tip.innerHTML = `<b>${u.def.name}</b><span>${u.alive}/${u.startMen} · ${MORALE_LABEL[u.moraleState]}${u.engaged ? ' · Engaged' : ''}</span>`;
   }
 
   private updateInfo(sel: UnitView[]): void {

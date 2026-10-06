@@ -36,7 +36,8 @@ const GHOST_COLOR = 0x9be06a;
  */
 export class BattleInput {
   private drag: DragState | null = null;
-  private hover: UnitIndex | null = null;
+  hover: UnitIndex | null = null;
+  mouse = { x: 0, y: 0 };
   private lastRight = { t: 0, x: 0, y: 0 };
   private lastLeft = { t: 0, unit: -1 };
   private ghost: { x: number; z: number; facing: number; files: number; unit: UnitIndex }[] = [];
@@ -134,6 +135,7 @@ export class BattleInput {
   }
 
   private move(e: PointerEvent): void {
+    this.mouse = { x: e.clientX, y: e.clientY };
     const d = this.drag;
     if (d && Math.hypot(e.clientX - d.start.x, e.clientY - d.start.y) > 8) d.moved = true;
     if (d?.kind === 'box' && d.moved) {
@@ -144,7 +146,7 @@ export class BattleInput {
       const end = this.groundAt(e.clientX, e.clientY);
       if (end) this.ghost = this.lineFormation(d.ground, end);
     }
-    if (!d && e.target === this.stage.canvas) this.hover = this.unitAt(e.clientX, e.clientY);
+    if (!d) this.hover = e.target === this.stage.canvas ? this.unitAt(e.clientX, e.clientY) : null;
   }
 
   private up(e: PointerEvent): void {
