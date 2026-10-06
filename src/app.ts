@@ -6,6 +6,7 @@ import { BattleInput, Selection } from './game/input';
 import { Hud } from './ui/hud';
 import { showResults, showSetup, type BattleChoice } from './ui/menus';
 import { makeCustomBattle } from './sim/setup';
+import { Sound } from './audio/sound';
 import type { BattleEvent, BattleSetup, Command, DeployedUnit, Side } from './sim/types';
 
 type Phase =
@@ -17,13 +18,14 @@ type Phase =
 const HELP = `<b>Camera</b> WASD / arrows move · Q E rotate · wheel zoom · middle-drag tilt<br>
 <b>Select</b> click · shift-click add · drag box · double-click all of type · Ctrl+A all<br>
 <b>Orders</b> right-click move · right-drag set formation · right-click enemy attack · double right-click run<br>
-<b>Keys</b> Space pause · Backspace halt · R run · F fire at will · X skirmish · G guard · Ctrl+1-9 groups`;
+<b>Keys</b> Space pause · Backspace halt · R run · F fire at will · X skirmish · G guard · Ctrl+1-9 groups · M mute`;
 
 /** Top-level flow: custom battle setup, deployment, battle, results. Owns the long-lived stage. */
 export class App {
   readonly stage: Stage;
   readonly renderer: BattleRenderer;
   readonly selection = new Selection();
+  readonly sound = new Sound();
   private phase: Phase = { kind: 'setup' };
   private session: BattleSession | null = null;
   private input: BattleInput | null = null;
@@ -42,6 +44,8 @@ export class App {
     this.renderer = new BattleRenderer(this.stage);
     this.renderer.extraMarkers = () => this.input?.drawGhosts();
     this.stage.cam.lookAt(0, -40, 0.3, 160, 0.35);
+    this.selection.onChange(() => this.sound.click());
+    addEventListener('keydown', (e) => { if (e.code === 'KeyM') this.sound.setMuted(!this.sound.muted); });
     requestAnimationFrame((t) => this.frame(t));
   }
 
@@ -68,6 +72,7 @@ export class App {
     await this.renderer.attach(session);
     this.session = session;
     this.input = new BattleInput(this.stage, session, this.renderer, this.selection, 'deploy');
+    this.input.onOrder = () => this.sound.order();
     this.input.deployBounds = { xMax: setup.halfSize - 60, zMin: side === 0 ? -setup.halfSize + 40 : 80, zMax: side === 0 ? -80 : setup.halfSize - 40 };
     this.input.onDeployMove = (u, x, z, facing, files) => this.redeploy(u, x, z, facing, files);
     this.hud = new Hud(this.stage, session, this.input, this.selection, setup.halfSize);
@@ -114,6 +119,7 @@ export class App {
     this.session.paused = false;
     this.resultShownAt = 0;
     this.hud?.showToast('The battle begins!');
+    this.sound.horn();
   }
 
   private replay(): void {
@@ -175,6 +181,8 @@ export class App {
       this.input?.updateHighlights();
       this.renderer.update(s, seconds);
       this.hud?.update(now);
+      const cam = this.stage.cam;
+      this.sound.update(s.view, cam.target.x, cam.target.z, cam.camera.position.y - cam.target.y, dt);
       if (s.view.result && this.phase.kind === 'battle') {
         if (!this.resultShownAt) this.resultShownAt = now;
         if (now - this.resultShownAt > 2500) this.finish();

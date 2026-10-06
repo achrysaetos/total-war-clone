@@ -46,7 +46,8 @@ export function installDriver(app: App): void {
       const v = d().session!.view;
       const eng = v.units.filter((u) => u.engaged && !u.gone);
       const pool = eng.length ? eng : v.units.filter((u) => !u.gone);
-      const cx = pool.reduce((s, u) => s + u.x, 0) / pool.length, cz = pool.reduce((s, u) => s + u.z, 0) / pool.length;
+      const pick = pool.reduce((b, u) => (u.alive > b.alive ? u : b));
+      const cx = pick.x, cz = pick.z;
       const st = d().stage;
       st.cam.lookAt(cx, cz, st.cam.yaw, distance, pitch);
       d().simulate(0);
@@ -66,6 +67,17 @@ export function installDriver(app: App): void {
       return { ticks: s.view.tick, original: s.battle.hash(), replay: replay.battle.hash(), same: s.battle.hash() === replay.battle.hash() };
     },
     finish() { d().finish(); },
+    /** Frames the nearest unit of a given def id. */
+    async shotUnit(name: string, defId: string, distance = 12, pitch = 0.2, yawOffset = 0) {
+      const v = d().session!.view;
+      const u = v.units.find((x) => x.def.id === defId && !x.gone);
+      if (!u) return 'none';
+      const st = d().stage;
+      st.cam.lookAt(u.x, u.z, u.facing + Math.PI + yawOffset, distance, pitch);
+      d().simulate(0);
+      await st.capture(name);
+      return u.def.id;
+    },
     bench(n = 10) {
       return d().stage.bench(n, () => d().renderer.update(d().session!, performance.now() / 1000));
     },

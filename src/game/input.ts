@@ -242,6 +242,7 @@ export class BattleInput {
       const b = this.deployBounds;
       if (b) { x = Math.max(-b.xMax, Math.min(b.xMax, x)); z = Math.max(b.zMin, Math.min(b.zMax, z)); }
       this.onDeployMove?.(unit, x, z, facing, files);
+      this.onOrder?.();
       return;
     }
     const order: Order = { kind: 'move', x, z, facing, files, run };
@@ -253,8 +254,11 @@ export class BattleInput {
     this.issue({ type: 'order', side: this.side, units, order: { kind: 'attack', target, run } });
   }
 
+  onOrder: (() => void) | null = null;
+
   issue(command: Command): void {
     this.session.issue(command);
+    this.onOrder?.();
     this.lastOrderAt = performance.now();
   }
   lastOrderAt = 0;

@@ -5,6 +5,7 @@ import { loadModel, type ClipName } from './assets';
 import { ModelCrowd } from './crowd';
 import type { Stage } from './stage';
 import { canvasTexture } from './textures';
+import { Particles } from './particles';
 
 const CLIP: Record<number, ClipName> = {
   [Anim.Idle]: 'idle', [Anim.Walk]: 'walk', [Anim.Run]: 'run', [Anim.Attack]: 'attack',
@@ -105,6 +106,8 @@ export class BattleRenderer {
   private unitModels: ModelCrowd[][] = [];
   readonly markers: GroundMarkers;
   private readonly projectiles: Projectiles;
+  private readonly particles: Particles;
+  private lastSeconds = 0;
   private readonly frustum = new THREE.Frustum();
   private readonly projScreen = new THREE.Matrix4();
   private readonly sphere = new THREE.Sphere();
@@ -118,6 +121,7 @@ export class BattleRenderer {
   constructor(private readonly stage: Stage) {
     this.markers = new GroundMarkers(stage.scene, 12000);
     this.projectiles = new Projectiles(stage.scene);
+    this.particles = new Particles(stage.scene);
   }
 
   async attach(session: BattleSession): Promise<void> {
@@ -181,6 +185,9 @@ export class BattleRenderer {
     this.extraMarkers?.();
     this.markers.end();
     this.projectiles.update(view, a);
+    const dt = Math.min(0.1, Math.max(0, seconds - this.lastSeconds));
+    this.lastSeconds = seconds;
+    if (!session.paused) this.particles.update(view, H, seconds, dt, innerHeight);
     this.stats = stats;
   }
 }
