@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fbm } from '../sim/terrain';
 import { mulberry } from './textures';
 
 /** Lumpy foliage blob: a sphere pushed around by noise, shaded darker underneath and inside. */
 function clump(rnd: () => number, r: number, squash: number, color: THREE.Color, seed: number, detail = 1, underShade = 0.45): THREE.BufferGeometry {
-  const g = new THREE.IcosahedronGeometry(r, detail);
+  const g = mergeVertices(new THREE.IcosahedronGeometry(r, detail).deleteAttribute('normal').deleteAttribute('uv'));
   const p = g.attributes.position;
   const col = new Float32Array(p.count * 3);
   const c = new THREE.Color();
@@ -19,9 +19,8 @@ function clump(rnd: () => number, r: number, squash: number, color: THREE.Color,
     col.set([c.r, c.g, c.b], i * 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  g.deleteAttribute('uv');
   g.computeVertexNormals();
-  return g;
+  return g.toNonIndexed();
 }
 
 function trunk(points: THREE.Vector3[], r0: number, r1: number, color: THREE.Color): THREE.BufferGeometry {

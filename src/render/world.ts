@@ -18,7 +18,7 @@ export interface Lighting {
 export const LIGHTING: Record<'golden' | 'midday' | 'overcast', Lighting> = {
   golden: {
     sunDir: new THREE.Vector3(-0.62, 0.3, -0.55).normalize(), sunColor: new THREE.Color(1.0, 0.78, 0.55), sunIntensity: 4.2,
-    zenith: new THREE.Color(0.1, 0.27, 0.6), horizon: new THREE.Color(0.93, 0.74, 0.55), fog: new THREE.Color(0.64, 0.66, 0.68),
+    zenith: new THREE.Color(0.03, 0.17, 0.58), horizon: new THREE.Color(0.68, 0.76, 0.86), fog: new THREE.Color(0.62, 0.66, 0.72),
     fogDensity: 0.00038, exposure: 0.85, cloudCover: 0.36,
   },
   midday: {
@@ -166,7 +166,7 @@ export class World {
         void main(){
           vec3 d = normalize(vDir);
           float y = max(d.y, 0.);
-          vec3 col = mix(horizon, zenith, pow(y, .55));
+          vec3 col = mix(horizon, zenith, pow(y, .42));
           float sd = max(dot(d, normalize(sunDir)), 0.);
           col += sunColor * (pow(sd, 5.) * .45 + pow(sd, 64.) * .6) + vec3(1.,.95,.85) * pow(sd, 1200.) * 40.;
           vec2 uv = d.xz / (d.y + .1) * 1.6 + vec2(uTime * .006, uTime * .002);
@@ -176,8 +176,9 @@ export class World {
           vec2 toSun = normalize(sunDir.xz + 1e-4) * .09;
           float shadowed = fbm2((uv + toSun) * .9) * .7 + fbm2((uv + toSun) * 2.7 + 3.1) * .4;
           float lightness = clamp(.55 + (density - shadowed) * 3.2 + pow(sd, 3.) * .6, .2, 1.5);
-          vec3 cloudCol = mix(zenith * .45 + horizon * .35, sunColor * 1.1 + .15, lightness);
-          col = mix(col, cloudCol, cov * .92);
+          vec3 cloudBase = mix(vec3(.42,.44,.5), zenith * .5 + vec3(.25), .4);
+          vec3 cloudCol = mix(cloudBase, sunColor * 1.15 + vec3(.25), lightness);
+          col = mix(col, cloudCol, cov * .95);
           col = mix(col, horizon * .97, smoothstep(.07, -.03, d.y));
           gl_FragColor = vec4(col, 1.);
           #include <tonemapping_fragment>
