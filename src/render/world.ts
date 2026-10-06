@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { makeTerrain, type Terrain, fbm } from '../sim/terrain';
 import { tileNoise, dataTexture, normalFromHeight, mulberry } from './textures';
+import { TREE_KINDS } from './trees';
 
 export interface Lighting {
   readonly sunDir: THREE.Vector3;
@@ -17,8 +18,8 @@ export interface Lighting {
 export const LIGHTING: Record<'golden' | 'midday' | 'overcast', Lighting> = {
   golden: {
     sunDir: new THREE.Vector3(-0.62, 0.3, -0.55).normalize(), sunColor: new THREE.Color(1.0, 0.78, 0.55), sunIntensity: 4.2,
-    zenith: new THREE.Color(0.07, 0.19, 0.48), horizon: new THREE.Color(0.95, 0.72, 0.5), fog: new THREE.Color(0.78, 0.66, 0.54),
-    fogDensity: 0.00045, exposure: 0.85, cloudCover: 0.5,
+    zenith: new THREE.Color(0.1, 0.27, 0.6), horizon: new THREE.Color(0.93, 0.74, 0.55), fog: new THREE.Color(0.64, 0.66, 0.68),
+    fogDensity: 0.00038, exposure: 0.85, cloudCover: 0.36,
   },
   midday: {
     sunDir: new THREE.Vector3(-0.35, 0.82, -0.45).normalize(), sunColor: new THREE.Color(1.0, 0.95, 0.88), sunIntensity: 4.0,
@@ -132,7 +133,7 @@ export class World {
     const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
     for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
       const x = (i / (S - 1) - 0.5) * HM_EXTENT, z = (j / (S - 1) - 0.5) * HM_EXTENT;
-      const dry = sm(0.36, 0.64, fbm(x * 0.011, z * 0.011, seed + 201, 4) + (fbm(x * 0.13, z * 0.13, seed + 202, 2) - 0.5) * 0.5);
+      const dry = 0.25 + 0.5 * sm(0.3, 0.7, fbm(x * 0.007, z * 0.007, seed + 201, 4) + (fbm(x * 0.13, z * 0.13, seed + 202, 2) - 0.5) * 0.35);
       const bright = fbm(x * 0.08, z * 0.08, seed + 203, 3);
       const dirt = sm(0.68, 0.84, fbm(x * 0.02 + 7, z * 0.02, seed + 204, 4));
       const o = (j * S + i) * 4;
@@ -166,8 +167,10 @@ export class World {
           float c1 = fbm2(uv * .9), c2 = fbm2(uv * 2.7 + 3.1);
           float density = c1 * .7 + c2 * .4;
           float cov = smoothstep(1. - cover - .12, 1. - cover + .22, density) * smoothstep(0., .14, d.y);
-          float lightness = clamp(.45 + (c2 - c1) * 1.4 + pow(sd, 3.) * .7, .15, 1.4);
-          vec3 cloudCol = mix(zenith * .6 + horizon * .35, sunColor * 1.05 + .1, lightness);
+          vec2 toSun = normalize(sunDir.xz + 1e-4) * .09;
+          float shadowed = fbm2((uv + toSun) * .9) * .7 + fbm2((uv + toSun) * 2.7 + 3.1) * .4;
+          float lightness = clamp(.55 + (density - shadowed) * 3.2 + pow(sd, 3.) * .6, .2, 1.5);
+          vec3 cloudCol = mix(zenith * .45 + horizon * .35, sunColor * 1.1 + .15, lightness);
           col = mix(col, cloudCol, cov * .92);
           col = mix(col, horizon * .97, smoothstep(.07, -.03, d.y));
           gl_FragColor = vec4(col, 1.);
@@ -200,7 +203,7 @@ export class World {
           vec2 guv = wp / extent + .5;
           float inside = step(abs(guv.x - .5), .5) * step(abs(guv.y - .5), .5);
           vec3 g = mix(vec3(.6, .5, .1), texture2D(groundTex, guv).rgb, inside);
-          vec3 lush = vec3(.15,.21,.06), dry = vec3(.47,.38,.17), dirt = vec3(.33,.26,.17), rock = vec3(.42,.40,.36);
+          vec3 lush = vec3(.16,.21,.07), dry = vec3(.46,.38,.18), dirt = vec3(.33,.26,.17), rock = vec3(.42,.40,.36);
           vec3 c = mix(lush, dry, g.r) * (.8 + g.g * .4);
           c = mix(c, dirt, g.b * .6 + smoothstep(.75,.9, 1. - mid) * .3);
           float slope = 1. - vWNrm.y;
@@ -287,64 +290,37 @@ export class World {
 
   private buildTrees(seed: number): void {
     const rnd = mulberry(seed * 13 + 5);
-    const cypress = new THREE.SphereGeometry(1, 9, 14);
-    const pine = new THREE.SphereGeometry(1, 12, 8);
-    const jitter = (g: THREE.BufferGeometry, k: number, taper: number) => {
-      const p = g.attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-        const n = 1 + (fbm(x * 3 + y * 4 + 10, z * 3 + y, 3, 3) - 0.5) * k;
-        const t = 1 - Math.max(0, y) * taper;
-        p.setXYZ(i, x * n * t, y, z * n * t);
-      }
-      g.computeVertexNormals();
-      return g;
-    };
-    jitter(cypress, 0.5, 0.55);
-    jitter(pine, 0.7, 0.0);
-    pine.scale(1, 0.38, 1);
-    const trunkGeo = new THREE.CylinderGeometry(0.12, 0.22, 1, 6).translate(0, 0.5, 0);
-    const leafMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.09, 0.15, 0.06), roughness: 0.9 });
-    const pineMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.12, 0.19, 0.08), roughness: 0.9 });
-    const trunkMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.24, 0.17, 0.11), roughness: 0.95 });
-
-    type Tree = { x: number; z: number; kind: 0 | 1; s: number };
+    const VARIANTS = 3;
+    const geos = TREE_KINDS.map((make, k) => Array.from({ length: VARIANTS }, (_, v) => make(seed * 100 + k * 10 + v)));
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
+    type Tree = { x: number; z: number; kind: number; s: number };
     const trees: Tree[] = [];
-    for (let i = 0; i < 9000 && trees.length < 2600; i++) {
-      const x = (rnd() - 0.5) * 3200, z = (rnd() - 0.5) * 3200;
+    for (let i = 0; i < 30000 && trees.length < 2400; i++) {
+      const x = (rnd() - 0.5) * 3000, z = (rnd() - 0.5) * 3000;
       const r = Math.sqrt(x * x + z * z);
       const grove = fbm(x * 0.004 + 40, z * 0.004 - 20, seed + 3, 4);
-      const clear = Math.abs(z) < 140 && Math.abs(x) < 420;
-      if (clear || grove < 0.56 - Math.min(0.12, r / 9000) || this.terrain.height(x, z) > 240) continue;
-      trees.push({ x, z, kind: rnd() < 0.62 ? 0 : 1, s: 0.8 + rnd() * 0.5 });
+      const clear = Math.abs(z) < 150 && Math.abs(x) < 420;
+      if (clear || grove < 0.6 - Math.min(0.1, r / 9000) || this.terrain.height(x, z) > 240) continue;
+      const roll = rnd();
+      trees.push({ x, z, kind: roll < 0.45 ? 1 : roll < 0.8 ? 0 : 2, s: 0.8 + rnd() * 0.45 });
     }
-    for (let i = 0; i < 26; i++) trees.push({ x: -330 + i * 9 + rnd() * 2, z: -190 + rnd(), kind: 0, s: 1 });
+    for (let i = 0; i < 24; i++) trees.push({ x: -330 + i * 9 + rnd() * 2, z: -200 + rnd(), kind: 1, s: 1 });
+    for (let i = 0; i < 40; i++) trees.push({ x: 250 + rnd() * 120, z: 170 + rnd() * 80, kind: 2, s: 0.9 + rnd() * 0.3 });
 
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-    for (const kind of [0, 1] as const) {
-      const list = trees.filter((t) => t.kind === kind);
-      const crowns = new THREE.InstancedMesh(kind === 0 ? cypress : pine, kind === 0 ? leafMat : pineMat, list.length);
-      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, list.length);
-      const tint = new THREE.Color();
+    geos.forEach((variants, kind) => variants.forEach((geo, v) => {
+      const list = trees.filter((t, i) => t.kind === kind && i % VARIANTS === v);
+      if (!list.length) return;
+      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
       list.forEach((t, i) => {
-        const y = this.terrain.height(t.x, t.z);
         q.setFromAxisAngle(up, rnd() * 6.28);
-        if (kind === 0) {
-          const h = 5.5 * t.s;
-          m4.compose(new THREE.Vector3(t.x, y + h * 0.95, t.z), q, new THREE.Vector3(1.2 * t.s, h, 1.2 * t.s));
-          crowns.setMatrixAt(i, m4);
-          m4.compose(new THREE.Vector3(t.x, y - 0.2, t.z), q, new THREE.Vector3(1, 1.2, 1));
-        } else {
-          const h = 9 * t.s;
-          m4.compose(new THREE.Vector3(t.x, y + h, t.z), q, new THREE.Vector3(4.2 * t.s, 4.2 * t.s, 4.2 * t.s));
-          crowns.setMatrixAt(i, m4);
-          m4.compose(new THREE.Vector3(t.x, y - 0.2, t.z), q, new THREE.Vector3(1.4, h, 1.4));
-        }
-        trunks.setMatrixAt(i, m4);
-        crowns.setColorAt(i, tint.setScalar(0.75 + rnd() * 0.5));
+        m4.compose(new THREE.Vector3(t.x, this.terrain.height(t.x, t.z), t.z), q, new THREE.Vector3(t.s, t.s, t.s));
+        mesh.setMatrixAt(i, m4);
       });
-      for (const m of [crowns, trunks]) { m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); this.scene.add(m); }
-    }
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      mesh.computeBoundingSphere();
+      this.scene.add(mesh);
+    }));
   }
 
   /** Keep the shadow frustum and grass patch centred on what the camera is looking at. */
