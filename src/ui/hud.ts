@@ -2,11 +2,20 @@ import * as THREE from 'three';
 import type { BattleSession } from '../game/session';
 import type { BattleInput, Selection } from '../game/input';
 import type { Stage } from '../render/stage';
-import type { BattleView, MoraleState, UnitView } from '../sim/types';
+import type { AbilityId, BattleView, MoraleState, UnitView } from '../sim/types';
 import { FACTION_COLORS, cardUrl, unitIconSvg } from './icons';
 
 const MORALE_LABEL: Record<MoraleState, string> = {
   eager: 'Eager', confident: 'Confident', steady: 'Steady', wavering: 'Wavering', routing: 'Routing', rallying: 'Rallying', shattered: 'Shattered',
+};
+
+export const ABILITY_INFO: Record<AbilityId, { name: string; icon: string; key: string; desc: string }> = {
+  testudo: { name: 'Testudo', icon: '▦', key: 'KeyT', desc: 'Lock shields into a tortoise: nearly immune to missiles, slow, weak in melee.' },
+  shield_wall: { name: 'Shield Wall', icon: '▥', key: 'KeyT', desc: 'Close ranks: stronger defence and bracing, slower movement.' },
+  wedge: { name: 'Wedge', icon: '◭', key: 'KeyT', desc: 'Form a wedge: devastating charge, weaker defence.' },
+  warcry: { name: 'War Cry', icon: '⚑', key: 'KeyY', desc: 'Roar before the clash: attack and morale up, nearby enemies shaken.' },
+  inspire: { name: 'Inspire', icon: '✦', key: 'KeyY', desc: 'The general steadies nearby troops: morale up, no wavering.' },
+  rally: { name: 'Rally', icon: '⚐', key: 'KeyU', desc: 'Call fleeing troops near the general back to the fight.' },
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement, html?: string): HTMLElementTagNameMap[K] {
@@ -39,6 +48,8 @@ export class Hud {
   private readonly minimap: HTMLCanvasElement;
   private minimapBg: ImageData | null = null;
   private readonly toast: HTMLDivElement;
+  private readonly abilityBar: HTMLDivElement;
+  private abilityKey = '';
   private readonly tip: HTMLDivElement;
   private lastDom = 0;
   private readonly v = new THREE.Vector3();
@@ -67,6 +78,7 @@ export class Hud {
     mk('fireAtWill', '🏹', 'Fire at will (F)', () => this.withSel((u) => this.input.toggle('fireAtWill', u)));
     mk('skirmish', '↶', 'Skirmish mode (X)', () => this.withSel((u) => this.input.toggle('skirmish', u)));
     mk('guard', '🛡', 'Guard mode (G)', () => this.withSel((u) => this.input.toggle('guard', u)));
+    this.abilityBar = el('div', 'abilities', this.root);
     el('div', 'cards', this.root);
     this.info = el('div', 'info', this.root);
     this.minimap = el('canvas', 'minimap', this.root);
@@ -79,6 +91,9 @@ export class Hud {
       if (e.target instanceof HTMLInputElement) return;
       if (e.code === 'Space') { e.preventDefault(); this.setSpeed(this.session.paused ? 1 : 0); }
       if (e.code === 'KeyR') this.input.runDefault = !this.input.runDefault;
+      for (const [id, info] of Object.entries(ABILITY_INFO) as [AbilityId, (typeof ABILITY_INFO)[AbilityId]][]) {
+        if (e.code === info.key && this.useAbility(id)) break;
+      }
       if (e.code === 'Equal' || e.code === 'NumpadAdd') this.setSpeed(Math.min(4, (this.session.paused ? 0 : this.session.speed) * 2 || 1));
       if (e.code === 'Minus' || e.code === 'NumpadSubtract') this.setSpeed(Math.max(1, this.session.speed / 2));
     });
@@ -89,6 +104,40 @@ export class Hud {
   setSession(session: BattleSession): void {
     this.session = session;
     this.buildCards();
+  }
+
+  /** Triggers an ability for every selected unit that has it ready (or active, for toggles). */
+  private useAbility(id: AbilityId): boolean {
+    const v = this.session.view;
+    const units = this.selection.list().filter((i) => v.units[i].abilities?.some((a) => a.id === id && a.phase !== 'cooldown'));
+    if (!units.length) return false;
+    this.input.issue({ type: 'ability', side: this.session.playerSide, units, ability: id });
+    return true;
+  }
+
+  private updateAbilities(sel: UnitView[]): void {
+    const ids = [...new Set(sel.flatMap((u) => (u.abilities ?? []).map((a) => a.id)))];
+    const key = ids.join(',');
+    if (key !== this.abilityKey) {
+      this.abilityKey = key;
+      this.abilityBar.innerHTML = '';
+      for (const id of ids) {
+        const info = ABILITY_INFO[id];
+        const b = el('button', 'btn ability', this.abilityBar, `<span class="ab-icon">${info.icon}</span><span class="ab-cd"></span>`);
+        b.dataset.id = id;
+        b.title = `${info.name} (${info.key.replace('Key', '')})\n${info.desc}`;
+        b.onclick = () => this.useAbility(id);
+      }
+    }
+    for (const b of this.abilityBar.querySelectorAll<HTMLButtonElement>('.ability')) {
+      const states = sel.flatMap((u) => (u.abilities ?? []).filter((a) => a.id === b.dataset.id));
+      const active = states.some((a) => a.phase === 'active');
+      const ready = states.some((a) => a.phase === 'ready');
+      const cd = states.filter((a) => a.phase !== 'ready').reduce((m, a) => Math.max(m, a.remaining), 0);
+      b.classList.toggle('active', active);
+      b.classList.toggle('cooling', !ready && !active);
+      (b.querySelector('.ab-cd') as HTMLElement).textContent = !ready && cd > 0 ? String(Math.ceil(cd)) : '';
+    }
   }
 
   private withSel(fn: (units: number[]) => void): void {
@@ -187,6 +236,7 @@ export class Hud {
       c.root.classList.toggle('gone', u.gone || u.alive === 0);
     }
     this.updateInfo(sel);
+    this.updateAbilities(sel);
     this.drawMinimap(view);
   }
 

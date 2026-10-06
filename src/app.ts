@@ -212,6 +212,10 @@ export class App {
       if (e.type === 'rout') this.hud.showToast(`${mine(e.unit) ? 'Our' : 'Enemy'} ${units[e.unit].def.name} ${mine(e.unit) ? 'are routing!' : 'are fleeing!'}`);
       if (e.type === 'generalDied') this.hud.showToast(e.side === this.session.playerSide ? 'Our general has fallen!' : 'The enemy general is dead!');
       if (e.type === 'rally' && mine(e.unit)) this.hud.showToast(`${units[e.unit].def.name} have rallied`);
+      if (e.type === 'ability' && (e.ability === 'warcry' || e.ability === 'rally' || e.ability === 'inspire')) {
+        this.hud.showToast(`${mine(e.unit) ? '' : 'Enemy '}${units[e.unit].def.name}: ${e.ability === 'warcry' ? 'War Cry!' : e.ability === 'rally' ? 'Rally!' : 'Inspire!'}`);
+        if (e.ability !== 'warcry') this.sound.horn();
+      }
     }
   }
 
