@@ -209,11 +209,11 @@ export class Hud {
     this.toast.classList.add('show');
   }
 
-  update(now: number): void {
+  update(now: number, force = false): void {
     const view = this.session.view;
     this.updateBanners(view);
     this.updateTip(view);
-    if (now - this.lastDom < 100) return;
+    if (!force && now - this.lastDom < 100) return;
     this.lastDom = now;
     const [a, b] = view.strength;
     const mine = this.session.playerSide === 0 ? a : b;

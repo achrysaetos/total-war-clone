@@ -285,7 +285,7 @@ export class App {
         s.paused = wasPaused; s.speed = speed;
         app.input?.updateHighlights();
         app.renderer.update(s, (performance.now() - app.t0) / 1000);
-        app.hud?.update(performance.now() + 1000);
+        app.hud?.update(performance.now(), true);
       },
     };
   }
