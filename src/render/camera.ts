@@ -12,6 +12,9 @@ export class BattleCamera {
   private orbiting = false;
   private last = { x: 0, y: 0 };
   enabled = true;
+  /** Pans when the mouse rests at a screen edge, as in Rome II. */
+  edgePan = true;
+  private mouse = { x: -1, y: -1, inside: false };
 
   constructor(private readonly dom: HTMLElement, private readonly groundHeight: (x: number, z: number) => number, private readonly limit: number) {
     this.camera = new THREE.PerspectiveCamera(42, dom.clientWidth / dom.clientHeight, 0.3, 12000);
@@ -22,6 +25,8 @@ export class BattleCamera {
       e.preventDefault();
       this.wantDistance = THREE.MathUtils.clamp(this.wantDistance * Math.exp(e.deltaY * 0.0012), 4, 900);
     }, { passive: false });
+    addEventListener('pointermove', (e) => { this.mouse = { x: e.clientX, y: e.clientY, inside: true }; });
+    document.addEventListener('mouseleave', () => { this.mouse.inside = false; });
     dom.addEventListener('pointerdown', (e) => {
       if (e.button !== 1) return;
       this.orbiting = true; this.last = { x: e.clientX, y: e.clientY };
@@ -52,6 +57,13 @@ export class BattleCamera {
       if (k.has('KeyS') || k.has('ArrowDown')) { mx -= fx; mz -= fz; }
       if (k.has('KeyA') || k.has('ArrowLeft')) { mx += fz; mz -= fx; }
       if (k.has('KeyD') || k.has('ArrowRight')) { mx -= fz; mz += fx; }
+      if (this.edgePan && this.mouse.inside && !this.orbiting) {
+        const m = 6;
+        if (this.mouse.y <= m) { mx += fx; mz += fz; }
+        if (this.mouse.y >= innerHeight - m) { mx -= fx; mz -= fz; }
+        if (this.mouse.x <= m) { mx += fz; mz -= fx; }
+        if (this.mouse.x >= innerWidth - m) { mx -= fz; mz += fx; }
+      }
       this.target.x = THREE.MathUtils.clamp(this.target.x + mx * speed, -this.limit, this.limit);
       this.target.z = THREE.MathUtils.clamp(this.target.z + mz * speed, -this.limit, this.limit);
       if (k.has('KeyQ')) this.yaw += 1.6 * dt;
