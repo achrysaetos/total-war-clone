@@ -79,7 +79,12 @@ export class App {
     const side = this.playerSide;
     const session = new BattleSession(setup, side, choice.spectate);
     session.paused = true;
+    const loading = document.createElement('div');
+    loading.className = 'screen';
+    loading.innerHTML = '<div class="loading">Marshalling the legions…</div>';
+    this.ui.appendChild(loading);
     await this.renderer.attach(session);
+    loading.remove();
     this.session = session;
     this.input = new BattleInput(this.stage, session, this.renderer, this.selection, 'deploy');
     this.input.onOrder = () => this.sound.order();
