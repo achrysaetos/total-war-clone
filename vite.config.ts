@@ -1,0 +1,30 @@
+import { defineConfig, type Plugin } from 'vite';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const shotDir = join(process.cwd(), 'shots');
+
+function captureShots(): Plugin {
+  return {
+    name: 'capture-shots',
+    configureServer(server) {
+      server.middlewares.use('/__shot', (req, res) => {
+        const name = new URL(req.url ?? '', 'http://x').searchParams.get('name')?.replace(/[^\w-]/g, '') ?? 'shot';
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          mkdirSync(shotDir, { recursive: true });
+          const ext = name.endsWith('-json') ? 'json' : 'jpg';
+          writeFileSync(join(shotDir, `${name}.${ext}`), Buffer.concat(chunks));
+          res.end('ok');
+        });
+      });
+    },
+  };
+}
+
+export default defineConfig({
+  plugins: [captureShots()],
+  server: { port: 5173, strictPort: true },
+  build: { target: 'es2022', chunkSizeWarningLimit: 2000 },
+});

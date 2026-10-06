@@ -1,0 +1,6 @@
+node_modules
+dist
+.DS_Store
+art/out
+shots
+*.blend1
