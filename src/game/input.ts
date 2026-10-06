@@ -306,10 +306,12 @@ export class BattleInput {
     }
   }
 
-  /** Ghost slot markers for a formation being dragged. Called after the renderer's soldier pass. */
+  /** Ghost slot markers for a formation being dragged, and destinations of selected units' move orders. */
   drawGhosts(): void {
     const m = this.renderer.markers;
-    for (const g of this.ghost) {
+    const targets = this.selectedMine().flatMap((u) => u.order.kind === 'move' && Math.hypot(u.order.x - u.x, u.order.z - u.z) > 3
+      ? [{ unit: u.index, x: u.order.x, z: u.order.z, facing: u.order.facing, files: u.order.files ?? u.files, dim: true }] : []);
+    for (const g of [...this.ghost.map((x) => ({ ...x, dim: false })), ...targets]) {
       const u = this.units()[g.unit];
       const files = g.files, ranks = Math.ceil(u.alive / files);
       const [sx, sz] = u.def.spacing;
@@ -317,7 +319,7 @@ export class BattleInput {
       for (let r = 0; r < ranks; r += Math.max(1, Math.floor(ranks / 4))) for (let f = 0; f < files; f += Math.max(1, Math.floor(files / 24))) {
         const lx = (f - (files - 1) / 2) * sx, lz = -r * sz;
         const x = g.x + lx * c + lz * s, z = g.z - lx * s + lz * c;
-        m.add(x, this.stage.world.height(x, z), z, 0.8, GHOST_COLOR);
+        m.add(x, this.stage.world.height(x, z), z, g.dim ? 0.55 : 0.8, g.dim ? 0x6f9a4e : GHOST_COLOR);
       }
     }
   }

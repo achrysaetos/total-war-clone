@@ -45,7 +45,10 @@ export class App {
     this.renderer.extraMarkers = () => this.input?.drawGhosts();
     this.stage.cam.lookAt(0, -40, 0.3, 160, 0.35);
     this.selection.onChange(() => this.sound.click());
-    addEventListener('keydown', (e) => { if (e.code === 'KeyM') this.sound.setMuted(!this.sound.muted); });
+    addEventListener('keydown', (e) => {
+      if (e.code === 'KeyM') this.sound.setMuted(!this.sound.muted);
+      if (e.code === 'Escape' && (this.phase.kind === 'battle' || this.phase.kind === 'deploy')) this.togglePause();
+    });
     requestAnimationFrame((t) => this.frame(t));
   }
 
@@ -135,6 +138,37 @@ export class App {
       this.hud.showToast('Replay');
       this.addHelp();
     });
+  }
+
+  private pauseMenu: HTMLElement | null = null;
+
+  private togglePause(): void {
+    if (this.pauseMenu) { this.pauseMenu.remove(); this.pauseMenu = null; if (this.session && this.phase.kind === 'battle') this.session.paused = false; return; }
+    if (this.session) this.session.paused = true;
+    const m = document.createElement('div');
+    m.className = 'screen';
+    m.innerHTML = `<div class="sheet" style="width:360px;text-align:center"><h1 style="font-size:26px">Paused</h1>
+      <div class="actions" style="flex-direction:column;align-items:stretch">
+        <button class="btn big" data-p="resume">Resume</button>
+        <button class="btn big" data-p="restart">Restart Battle</button>
+        ${this.phase.kind === 'battle' ? '<button class="btn big" data-p="concede">Concede</button>' : ''}
+        <button class="btn big" data-p="quit">Quit to Setup</button>
+      </div></div>`;
+    m.onclick = (e) => {
+      const a = (e.target as HTMLElement).dataset.p;
+      if (!a) return;
+      this.togglePause();
+      const choice = this.lastChoice!;
+      if (a === 'restart') void this.startDeploy(choice);
+      if (a === 'quit') { this.session = null; this.showSetup(); }
+      if (a === 'concede' && this.session) {
+        const v = this.session.view;
+        (this.session as { view: BattleSession['view'] }).view = { ...v, result: { winner: this.session.playerSide === 0 ? 1 : 0, reason: 'rout', seconds: v.seconds } };
+        this.finish();
+      }
+    };
+    this.ui.appendChild(m);
+    this.pauseMenu = m;
   }
 
   private addHelp(): void {

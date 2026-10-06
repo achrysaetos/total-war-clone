@@ -31,11 +31,11 @@ h1, h2, h3, .btn, .title { font-family: 'Cinzel', Georgia, serif; }
 .speeds { display: flex; gap: 4px; }
 .speeds .btn { padding: 4px 8px; font-size: 11px; }
 
-.orders { position: absolute; bottom: 124px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
+.orders { position: absolute; bottom: 122px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
 .orders .btn { width: 38px; height: 34px; padding: 0; font-size: 16px; }
 
-.cards { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 3px; padding: 6px; background: var(--panel); border: var(--edge); border-radius: 4px; max-width: calc(100vw - 520px); flex-wrap: wrap; justify-content: center; }
-.card { position: relative; width: 46px; height: 96px; background: #1a120a; border: 1px solid #6b4f22; cursor: pointer; overflow: hidden; }
+.cards { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 3px; padding: 6px; background: var(--panel); border: var(--edge); border-radius: 4px; max-width: calc(100vw - 520px); flex-wrap: nowrap; justify-content: center; box-sizing: border-box; }
+.card { position: relative; flex: 0 1 46px; min-width: 30px; height: 96px; background: #1a120a; border: 1px solid #6b4f22; cursor: pointer; overflow: hidden; }
 .card:hover { border-color: var(--bronze-hi); }
 .card.selected { border-color: #fff1b5; box-shadow: 0 0 0 2px #e7c055, 0 0 10px rgba(255, 220, 120, .6); }
 .card-art { position: absolute; inset: 0 0 18px 0; }

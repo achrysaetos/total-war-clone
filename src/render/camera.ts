@@ -7,6 +7,7 @@ export class BattleCamera {
   yaw = 0;
   pitch = 0.62;
   distance = 70;
+  private wantDistance = 70;
   private readonly keys = new Set<string>();
   private orbiting = false;
   private last = { x: 0, y: 0 };
@@ -19,7 +20,7 @@ export class BattleCamera {
     addEventListener('blur', () => this.keys.clear());
     dom.addEventListener('wheel', (e) => {
       e.preventDefault();
-      this.distance = THREE.MathUtils.clamp(this.distance * Math.exp(e.deltaY * 0.0012), 4, 900);
+      this.wantDistance = THREE.MathUtils.clamp(this.wantDistance * Math.exp(e.deltaY * 0.0012), 4, 900);
     }, { passive: false });
     dom.addEventListener('pointerdown', (e) => {
       if (e.button !== 1) return;
@@ -37,7 +38,7 @@ export class BattleCamera {
 
   lookAt(x: number, z: number, yaw: number, distance: number, pitch = this.pitch): void {
     this.target.set(x, this.groundHeight(x, z), z);
-    this.yaw = yaw; this.distance = distance; this.pitch = pitch;
+    this.yaw = yaw; this.distance = distance; this.wantDistance = distance; this.pitch = pitch;
     this.apply();
   }
 
@@ -56,6 +57,7 @@ export class BattleCamera {
       if (k.has('KeyQ')) this.yaw += 1.6 * dt;
       if (k.has('KeyE')) this.yaw -= 1.6 * dt;
     }
+    this.distance += (this.wantDistance - this.distance) * Math.min(1, dt * 10);
     this.target.y += (this.groundHeight(this.target.x, this.target.z) - this.target.y) * Math.min(1, dt * 8);
     this.apply();
   }
