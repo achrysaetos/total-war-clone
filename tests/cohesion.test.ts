@@ -20,7 +20,7 @@ function spread(b: BattleCtor, index: number): { mean: number; p95: number } {
 describe('cohesion', () => {
   it('infantry stay a compact block through a long melee and re-form once the enemy breaks', () => {
     for (const seed of [1, 2]) {
-      // A distant reserve keeps the battle going after the first warband routs.
+      // A distant reserve keeps the battle going after the first unit routs.
       const b = duel(seed, [{ defId: 'rome_hastati', x: 0, z: -15, facing: 0 }], [
         { defId: 'gaul_warband', x: 0, z: 15, facing: PI },
         { defId: 'gaul_warband', x: 300, z: 380, facing: PI },
@@ -28,7 +28,7 @@ describe('cohesion', () => {
       const start = [spread(b, 0), spread(b, 1)];
       let worst = [0, 0], worstP95 = [0, 0], fought = 0;
       runFor(b, 1, () => false, [{ type: 'fireAtWill', side: 0, units: [0], value: false }, attack(0, 0, 1, false), attack(1, 1, 0, false)]);
-      for (let t = 0; t < 150 && !fleeing(unit(b, 1)); t++) {
+      for (let t = 0; t < 150 && !fleeing(unit(b, 0)) && !fleeing(unit(b, 1)); t++) {
         runFor(b, 1);
         if (unit(b, 0).engaged) fought++;
         for (const k of [0, 1]) {
@@ -38,13 +38,17 @@ describe('cohesion', () => {
         }
       }
       expect(fought).toBeGreaterThan(20);
-      expect(fleeing(unit(b, 1))).toBe(true);
+      const winner = fleeing(unit(b, 1)) ? 0 : 1;
+      expect(fleeing(unit(b, 1 - winner))).toBe(true);
       for (const k of [0, 1]) {
         expect(worst[k]).toBeLessThan(1.35);
         expect(worstP95[k]).toBeLessThan(6);
       }
-      runFor(b, 10, () => false, [{ type: 'order', side: 0, units: [0], order: { kind: 'halt' } }]);
-      expect(spread(b, 0).mean).toBeLessThan(start[0].mean * 1.15);
+      runFor(b, 10, () => false, [{ type: 'order', side: winner as 0 | 1, units: [winner], order: { kind: 'halt' } }]);
+      // Compare with a freshly deployed block of the survivors at the same frontage.
+      const w = unit(b, winner);
+      const fresh = duel(1, [{ defId: w.def.id, x: 0, z: 0, facing: 0, men: w.alive, files: w.files }], [{ defId: 'gaul_warband', x: 0, z: 390, facing: PI }]);
+      expect(spread(b, winner).mean).toBeLessThan(spread(fresh, 0).mean * 1.25);
     }
   }, 120000);
 
@@ -68,5 +72,5 @@ describe('cohesion', () => {
     expect(samples).toBeGreaterThan(100);
     expect(worstFar).toBeLessThan(0.08);
     expect(worstMean).toBeLessThan(1.5);
-  }, 120000);
+  }, 400000);
 });

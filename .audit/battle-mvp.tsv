@@ -1,1 +1,10 @@
 ts	phase	decision	why	evidence	result
+2026-10-06T19:42:56Z	frame	set exit predicate: tests, build, playable loop with AI, two factions x6 units, Blender VAT art, >=30fps on M1	goal asks for full implementation; needed a checkable done	chat turn	open
+2026-10-06T19:42:56Z	arch	split work: sim agent (src/sim, tests), art agent (art/, public/assets), coordinator (render, ui)	disjoint dirs let three streams run at once without git conflicts	src/sim/types.ts, docs/asset-format.md	dispatched
+2026-10-06T19:54:02Z	render	dropped EffectComposer; grade in custom tone mapping; canvas MSAA	MSAA offscreen half-float target and bloom cost ~35ms on M1 tile GPU	stage.bench: 113ms -> 37ms at 6400 soldiers	landed
+2026-10-06T19:54:02Z	render	baked ground variation texture instead of per-pixel fbm in terrain and grass shaders	terrain fbm cost ~30ms at 1600x900	src/render/world.ts bakeGround	landed
+2026-10-06T19:54:02Z	art	added lod2 (<=350 tris) to asset contract	6400 soldiers x 1000 tris + shadow pass is ~35ms alone	docs/asset-format.md	sent to art agent
+2026-10-06T20:03:41Z	game	built setup->deploy->battle->results flow, input, HUD, replay	core playable loop needed before art lands	src/app.ts, driver.replayCheck same hash over 9467 ticks	landed
+2026-10-06T20:08:57Z	art	first real model (rome_hastati) renders in game via VAT; lod tris 7648/1183/392	verify contract end to end before all models land	shots/hastati-fight.jpg	works; lod2 slightly over 350 budget
+2026-10-06T20:20:03Z	perf	render paths use baked bilinear height instead of noise function	70k noise evals per frame at 5000 soldiers	measured maxErr 0.013m, 6x faster	landed
+2026-10-06T20:43:56Z	sim	accepted sim round 1 after own check: tsc clean, 21/22 tests pass	perf test fails only under load avg 52 from Blender bakes; re-measure when quiet	npx vitest run; npm run sim rome by rout 261.9s hash f5ba560f	landed, perf open

@@ -7,6 +7,19 @@ export type UnitRole = 'spear' | 'sword' | 'skirmisher' | 'archer' | 'slinger' |
 export type MissileKind = 'javelin' | 'arrow' | 'sling';
 export type Attribute = 'brace' | 'encourage' | 'frighten' | 'charge_reflect' | 'guerrilla';
 
+/**
+ * Rome II unit abilities. Formation abilities (testudo, shield_wall, wedge) toggle on and off.
+ * The rest are timed or instant and go on cooldown after use.
+ */
+export type AbilityId = 'testudo' | 'shield_wall' | 'wedge' | 'warcry' | 'rally' | 'inspire';
+export type AbilityPhase = 'ready' | 'active' | 'cooldown';
+export interface AbilityState {
+  readonly id: AbilityId;
+  readonly phase: AbilityPhase;
+  /** Seconds left in the active or cooldown phase; 0 when ready. */
+  readonly remaining: number;
+}
+
 export interface MissileWeapon {
   readonly kind: MissileKind;
   readonly range: number;
@@ -41,6 +54,7 @@ export interface UnitDef {
   readonly spacing: readonly [file: number, rank: number];
   readonly missile?: MissileWeapon;
   readonly attributes: readonly Attribute[];
+  readonly abilities?: readonly AbilityId[];
   /** Asset model ids under public/assets/models. Cavalry use [rider, mount]. */
   readonly models: readonly string[];
   readonly cost: number;
@@ -59,7 +73,8 @@ export type Command =
   | { readonly type: 'order'; readonly side: Side; readonly units: readonly UnitIndex[]; readonly order: Order }
   | { readonly type: 'fireAtWill'; readonly side: Side; readonly units: readonly UnitIndex[]; readonly value: boolean }
   | { readonly type: 'skirmish'; readonly side: Side; readonly units: readonly UnitIndex[]; readonly value: boolean }
-  | { readonly type: 'guard'; readonly side: Side; readonly units: readonly UnitIndex[]; readonly value: boolean };
+  | { readonly type: 'guard'; readonly side: Side; readonly units: readonly UnitIndex[]; readonly value: boolean }
+  | { readonly type: 'ability'; readonly side: Side; readonly units: readonly UnitIndex[]; readonly ability: AbilityId };
 
 export interface DeployedUnit {
   readonly defId: string;
@@ -152,6 +167,7 @@ export interface UnitView {
   readonly guard: boolean;
   /** Reached the map edge while routing, or every man dead. */
   readonly gone: boolean;
+  readonly abilities: readonly AbilityState[];
 }
 
 export type BattleEvent =
@@ -160,7 +176,8 @@ export type BattleEvent =
   | { readonly type: 'rally'; readonly unit: UnitIndex }
   | { readonly type: 'shattered'; readonly unit: UnitIndex }
   | { readonly type: 'generalDied'; readonly side: Side }
-  | { readonly type: 'volley'; readonly unit: UnitIndex };
+  | { readonly type: 'volley'; readonly unit: UnitIndex }
+  | { readonly type: 'ability'; readonly unit: UnitIndex; readonly ability: AbilityId };
 
 export interface BattleResult {
   readonly winner: Side | null;

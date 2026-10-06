@@ -1,5 +1,5 @@
 import type { Battle } from './battle';
-import type { BattleView, Command, Order, Side, UnitView } from './types';
+import type { AbilityId, BattleView, Command, Order, Side, UnitView } from './types';
 import { clamp, cos, facingOf, sin, sq } from './math';
 
 const THINK_INTERVAL = 0.5;
@@ -93,6 +93,8 @@ export class BattleAI {
           this.general(u, mine, enemies, frame, cmds, battle);
           break;
       }
+      // A unit that was just given a new order is judged again next think, against that order.
+      if (!cmds.some((c) => c.type === 'order' && c.units.includes(u.index))) this.abilities(u, mine, enemies, view, cmds);
     }
     return cmds;
   }
@@ -105,7 +107,21 @@ export class BattleAI {
     const l = Math.sqrt(fx * fx + fz * fz) || 1;
     fx /= l;
     fz /= l;
-    return { fx, fz, rx: fz, rz: -fx, cx: me.x, cz: me.z };
+    // The line's anchor is where its deployment center would be: when only the left wing survives,
+    // the center lies to its right, not on top of it. Otherwise lateral slots drift the survivors sideways.
+    const used = line.length ? line : mine.filter(active);
+    let lat = 0, dep = 0, n = 0;
+    if (this.initialized)
+      for (const u of used) {
+        lat += this.lateral[u.index] * u.alive;
+        dep += this.depth[u.index] * u.alive;
+        n += u.alive;
+      }
+    if (n > 0) {
+      lat /= n;
+      dep /= n;
+    }
+    return { fx, fz, rx: fz, rz: -fx, cx: me.x - fz * lat - fx * dep, cz: me.z + fx * lat - fz * dep };
   }
 
   private init(view: BattleView, mine: readonly UnitView[], f: Frame, cmds: Command[]): void {
@@ -141,6 +157,42 @@ export class BattleAI {
       if (next.kind === 'move' && prev.kind === 'move' && prev.run === next.run && sq(prev.x - next.x) + sq(prev.z - next.z) < 9 && Math.abs(prev.facing - next.facing) < 0.2) return;
     }
     cmds.push({ type: 'order', side: this.side, units: [u.index], order: next });
+  }
+
+  /** Rome II AI habits: formations against the threat in front of them, timed abilities at the moment of contact. */
+  private abilities(u: UnitView, mine: readonly UnitView[], enemies: readonly UnitView[], view: BattleView, cmds: Command[]): void {
+    const slot = (id: AbilityId) => u.abilities.find((a) => a.id === id);
+    const toggle = (id: AbilityId, on: boolean): void => {
+      const a = slot(id);
+      if (a && (a.phase === 'active') !== on && a.phase !== 'cooldown') cmds.push({ type: 'ability', side: this.side, units: [u.index], ability: id });
+    };
+    const fire = (id: AbilityId): void => {
+      if (slot(id)?.phase === 'ready') cmds.push({ type: 'ability', side: this.side, units: [u.index], ability: id });
+    };
+    const near = (list: readonly UnitView[], r: number): UnitView[] => list.filter((e) => dist(u, e) < r);
+    const target = u.order.kind === 'attack' ? view.units[u.order.target] : null;
+
+    if (slot('testudo')) {
+      const shooters = enemies.filter((e) => e.ammo > 0 && e.def.cls === 'missile' && dist(u, e) < (e.def.missile?.range ?? 0) + 10);
+      const melee = near(enemies.filter((e) => e.def.cls !== 'missile'), 45);
+      toggle('testudo', !u.engaged && melee.length === 0 && shooters.reduce((n, e) => n + e.alive, 0) >= 60);
+    }
+    if (slot('shield_wall')) toggle('shield_wall', near(enemies.filter((e) => e.def.cls === 'cavalry'), slot('shield_wall')!.phase === 'active' ? 90 : 70).length > 0);
+    if (slot('wedge')) {
+      const k = u.index;
+      const grinding = u.engaged && this.engagedSince[k] >= 0 && view.seconds - this.engagedSince[k] > 4;
+      toggle('wedge', !!target && !grinding && (u.engaged || dist(u, target) < 120));
+    }
+    if (slot('warcry') && target && !u.engaged && dist(u, target) < 35) fire('warcry');
+    if (slot('inspire') && near(mine.filter((m) => m !== u && active(m) && m.engaged), 50).length >= 2) fire('inspire');
+    if (slot('rally') && near(mine.filter((m) => m.moraleState === 'routing'), 60).length >= 2) fire('rally');
+  }
+
+  /** Our line is gone but we are still the stronger army: everything left goes forward. */
+  private mopUp(battle: Battle): boolean {
+    const v = battle.view();
+    const line = v.units.some((m) => m.side === this.side && active(m) && roleOf(m) === 'line');
+    return !line && v.strength[this.side] > v.strength[1 - this.side];
   }
 
   private facing(f: Frame): number {
@@ -182,10 +234,12 @@ export class BattleAI {
 
   private missile(u: UnitView, enemies: readonly UnitView[], f: Frame, cmds: Command[], battle: Battle): void {
     const range = u.def.missile?.range ?? 0;
-    const threat = enemies.some((e) => e.def.cls !== 'missile' && dist(u, e) < 45);
+    const threat = enemies.some((e) => e.def.cls !== 'missile' && dist(u, e) < 55);
     if (u.ammo > 0) {
       if (threat) return; // skirmish mode is pulling us back
-      const target = this.nearest(u, enemies.filter((e) => !e.engaged && dist(u, e) < range), (e, d) => d - e.def.cost / 30);
+      // With no battle line left on either side, the stronger army closes in to finish it.
+      const finish = this.mopUp(battle) ? this.nearest(u, enemies) : null;
+      const target = this.nearest(u, enemies.filter((e) => !e.engaged && dist(u, e) < range), (e, d) => d - e.def.cost / 30) ?? finish;
       if (target) {
         this.order(u, { kind: 'attack', target: target.index, run: false }, cmds, battle);
         return;
@@ -197,7 +251,8 @@ export class BattleAI {
       this.order(u, { kind: 'move', x, z, facing: this.facing(f), run: false }, cmds, battle);
       return;
     }
-    const fighting = this.nearest(u, enemies.filter((e) => e.engaged && dist(u, e) < 150));
+    const winning = battle.view().strength[this.side] > battle.view().strength[1 - this.side];
+    const fighting = this.nearest(u, enemies.filter((e) => e.engaged && dist(u, e) < 150)) ?? (winning ? this.nearest(u, enemies) : null);
     if (fighting) {
       this.order(u, { kind: 'attack', target: fighting.index, run: true }, cmds, battle);
       return;
@@ -237,6 +292,15 @@ export class BattleAI {
       else base = 160;
       return base + d * 0.5;
     });
+    const winning = view.strength[this.side] > view.strength[1 - this.side];
+    if ((!target || dist(u, target) > 400) && winning) {
+      // Mopping up: ride down whatever is left, even if it is braced.
+      const any = this.nearest(u, enemies);
+      if (any) {
+        this.order(u, { kind: 'attack', target: any.index, run: dist(u, any) < 80 }, cmds, battle);
+        return;
+      }
+    }
     if (!target || dist(u, target) > 400) {
       const x = f.cx + f.fx * this.depth[k] + f.rx * this.lateral[k];
       const z = f.cz + f.fz * this.depth[k] + f.rz * this.lateral[k];
@@ -260,8 +324,12 @@ export class BattleAI {
   }
 
   private general(u: UnitView, mine: readonly UnitView[], enemies: readonly UnitView[], f: Frame, cmds: Command[], battle: Battle): void {
-    if (u.engaged) return;
-    const lastStand = !mine.some((m) => m !== u && active(m));
+    if (u.engaged) {
+      if (this.engagedSince[u.index] < 0) this.engagedSince[u.index] = battle.view().seconds;
+      return;
+    }
+    this.engagedSince[u.index] = -1;
+    const lastStand = !mine.some((m) => m !== u && active(m)) || this.mopUp(battle);
     const threat = this.nearest(u, enemies.filter((e) => dist(u, e) < 30 || lastStand));
     if (threat) {
       this.order(u, { kind: 'attack', target: threat.index, run: true }, cmds, battle);

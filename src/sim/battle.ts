@@ -6,6 +6,7 @@ import {
   type BattleSetup,
   type BattleView,
   type Command,
+  type AbilityId,
   type FatigueState,
   type MoraleState,
   type Order,
@@ -16,6 +17,7 @@ import {
   type UnitView,
 } from './types';
 import { unitDef } from './units';
+import { AbilitySlot, INSPIRE_RADIUS, RALLY_RADIUS, WARCRY_RADIUS, stanceOf, type Stance } from './abilities';
 import { makeTerrain, type Terrain } from './terrain';
 import { SpatialGrid } from './grid';
 import { Rng, clamp, cos, facingOf, sin, sq, turnToward, wrapAngle } from './math';
@@ -33,6 +35,8 @@ const HIT_RADIUS = 0.45;
 const DAMAGE_SCALE = 0.5;
 const BODY_HEIGHT = 1.8;
 const GENERAL_HP_MULT = 3;
+/** Skirmishers start falling back when enemy melee troops come this close. */
+const SKIRMISH_DISTANCE = 55;
 
 const FATIGUE_LIMITS = [0.2, 0.4, 0.6, 0.8] as const;
 const FATIGUE_STATES: readonly FatigueState[] = ['fresh', 'active', 'winded', 'tired', 'exhausted'];
@@ -82,7 +86,19 @@ class UnitState implements UnitView {
   slotOwner: Int32Array;
   slotCount: number;
 
-  readonly radius: number;
+  radius: number;
+  readonly abilities: AbilitySlot[];
+  stance: Stance;
+  /** Set each morale pass: a friendly general's inspire covers this unit. */
+  inspired = false;
+  /** Skirmish withdrawal runs under the visible order instead of replacing it. */
+  retreatT = 0;
+  retreatX = 0;
+  retreatZ = 0;
+  /** Detour waypoint around another unit's footprint, when the straight path is blocked. */
+  detour = false;
+  detourX = 0;
+  detourZ = 0;
   /** How far a man may leave his slot to fight. */
   readonly leash: number;
   readonly reach: number;
@@ -139,7 +155,9 @@ class UnitState implements UnitView {
     this.slotOwner = new Int32Array(men);
     this.slotCount = men;
     this.isCav = def.cls === 'cavalry';
-    this.radius = this.isCav ? 0.75 : 0.38;
+    this.abilities = (def.abilities ?? []).map((id) => new AbilitySlot(id));
+    this.stance = stanceOf(def, this.abilities);
+    this.radius = this.stance.radius;
     this.leash = this.isCav ? 9 : 5;
     this.spear = def.role === 'spear';
     this.reach = this.spear ? 1.1 : this.isCav ? 1.0 : 0.75;
@@ -159,11 +177,24 @@ class UnitState implements UnitView {
   }
 
   get depth(): number {
-    return this.ranks * this.def.spacing[1];
+    return this.ranks * this.stance.spacing[1];
+  }
+
+  get width(): number {
+    return Math.min(this.files, this.slotCount) * this.stance.spacing[0];
+  }
+
+  /** Radius of a circle around the formation, for pathing around it. */
+  get footprint(): number {
+    return Math.sqrt(this.width * this.width + this.depth * this.depth) / 2;
   }
 
   chargeBonusNow(): number {
-    return this.chargeT > 0 ? (this.def.chargeBonus * this.chargeT) / CHARGE_TIME : 0;
+    return this.chargeT > 0 ? (this.def.chargeBonus * this.stance.chargeMul * this.chargeT) / CHARGE_TIME : 0;
+  }
+
+  ability(id: AbilityId): AbilitySlot | undefined {
+    return this.abilities.find((a) => a.id === id);
   }
 }
 
@@ -221,6 +252,7 @@ export class Battle {
   private readonly generalAlive: [boolean, boolean] = [false, false];
   private readonly out: MutableBattleView;
   private tick = 0;
+  private startStrength: [number, number] = [1, 1];
 
   // Soldiers, struct of arrays. x/z/facing/anim/animTime/unit/alive/left are shared with the view.
   readonly n: number;
@@ -350,6 +382,12 @@ export class Battle {
       strength: [0, 0],
     };
     this.updateUnitAggregates();
+    this.startStrength = this.computeStrength();
+    this.out.strength = this.startStrength;
+    for (const u of this.units) {
+      u.morale = u.moraleTarget = this.moraleTarget(u);
+      this.updateMoraleState(u);
+    }
     this.out.strength = this.computeStrength();
   }
 
@@ -400,6 +438,9 @@ export class Battle {
           if (u.fleeing) break;
           this.applyOrder(u, c.order);
           break;
+        case 'ability':
+          this.useAbility(u, c.ability);
+          break;
       }
     }
   }
@@ -422,6 +463,30 @@ export class Battle {
     u.order = o;
   }
 
+  // ---------------------------------------------------------------- abilities
+
+  private useAbility(u: UnitState, id: AbilityId): void {
+    const slot = u.ability(id);
+    if (!slot || u.fleeing) return;
+    const wasActive = slot.active;
+    if (!slot.use()) return;
+    if (id === 'rally') {
+      for (const f of this.units)
+        if (f.side === u.side && f.moraleState === 'routing' && !f.gone && sq(f.x - u.x) + sq(f.z - u.z) < RALLY_RADIUS * RALLY_RADIUS) this.rally(f);
+    }
+    this.restance(u);
+    if (!wasActive) this.out.events.push({ type: 'ability', unit: u.index, ability: id });
+  }
+
+  /** Recomputes a unit's stance after its abilities change, resizing men for tighter formations. */
+  private restance(u: UnitState): void {
+    u.stance = stanceOf(u.def, u.abilities);
+    if (u.radius !== u.stance.radius) {
+      u.radius = u.stance.radius;
+      for (let i = u.start; i < u.end; i++) this.srad[i] = u.radius;
+    }
+  }
+
   // ---------------------------------------------------------------- formation
 
   private updateAnchorTrig(u: UnitState): void {
@@ -434,10 +499,21 @@ export class Battle {
 
   /** Writes the world position of a formation slot into slotX/slotZ. */
   private slotPos(u: UnitState, slot: number): void {
-    const file = slot % u.files;
-    const rank = Math.floor(slot / u.files);
-    const lx = (file - (u.files - 1) / 2) * u.def.spacing[0];
-    const lz = ((u.ranks - 1) / 2 - rank) * u.def.spacing[1];
+    const [sf, sr] = u.stance.spacing;
+    let lx: number, lz: number;
+    if (u.stance.shape === 'wedge') {
+      // Wedge with the point forward: rank r holds 2r + 3 men, so ranks 0..r-1 hold r(r + 2).
+      const rank = Math.floor(Math.sqrt(slot + 1)) - 1;
+      const pos = slot - rank * (rank + 2);
+      const ranks = Math.floor(Math.sqrt(Math.max(1, u.slotCount))) ;
+      lx = (pos - (rank + 1)) * sf;
+      lz = ((ranks - 1) / 2 - rank) * sr * 0.8;
+    } else {
+      const file = slot % u.files;
+      const rank = Math.floor(slot / u.files);
+      lx = (file - (u.files - 1) / 2) * sf;
+      lz = ((u.ranks - 1) / 2 - rank) * sr;
+    }
     this.slotX = u.ax + lx * u.cosF + lz * u.sinF;
     this.slotZ = u.az - lx * u.sinF + lz * u.cosF;
   }
@@ -493,6 +569,9 @@ export class Battle {
     u.slotErrSum = 0;
     u.chargeWindow -= DT;
     if (u.chargeT > 0) u.chargeT -= u.engaged ? DT : 3 * DT;
+    let changed = false;
+    for (const a of u.abilities) changed = a.tick(DT) || changed;
+    if (changed) this.restance(u);
     const oldAx = u.ax, oldAz = u.az;
 
     if (u.fleeing) {
@@ -507,9 +586,14 @@ export class Battle {
     if ((this.tick + u.index) % 10 === 0) this.skirmishCheck(u);
     const o = u.order;
     let run = false;
-    if (o.kind === 'move') {
+    if (u.retreatT > 0) {
+      u.retreatT -= DT;
+      run = true;
+      // Skirmishers slide the block straight back; each man turns and runs on his own.
+      this.moveAnchor(u, u.retreatX, u.retreatZ, u.facing, true, fs, false);
+    } else if (o.kind === 'move') {
       run = o.run;
-      this.moveAnchor(u, o.x, o.z, o.facing, run, fs, !u.engaged);
+      this.pathTo(u, o.x, o.z, o.facing, run, fs, !u.engaged, -1);
     } else if (o.kind === 'attack') {
       run = o.run;
       const t = this.units[o.target];
@@ -525,10 +609,10 @@ export class Battle {
           const r = u.def.missile!.range;
           u.inRange = u.inRange ? dist < r * 0.95 : dist < r * 0.85;
           if (u.inRange) this.moveAnchor(u, u.ax, u.az, face, false, fs, false);
-          else this.moveAnchor(u, t.x, t.z, face, run, fs, false);
+          else this.pathTo(u, t.x, t.z, face, run, fs, false, t.index);
         } else {
           const stop = t.fleeing ? 0 : u.depth / 2 + t.depth / 2 + 0.5;
-          if (dist > stop && !(u.engaged && !t.fleeing)) this.moveAnchor(u, t.x - (dx / (dist || 1)) * stop, t.z - (dz / (dist || 1)) * stop, face, run, fs, false);
+          if (dist > stop && !(u.engaged && !t.fleeing)) this.pathTo(u, t.x - (dx / (dist || 1)) * stop, t.z - (dz / (dist || 1)) * stop, face, run, fs, false, t.index);
           else u.facing = turnToward(u.facing, face, 0.6 * DT);
         }
       }
@@ -536,14 +620,16 @@ export class Battle {
     const mdx = u.ax - oldAx, mdz = u.az - oldAz;
     u.anchorSpeed = Math.sqrt(mdx * mdx + mdz * mdz) / DT;
     // A charge stays armed for a moment after the anchor stops, since the men arrive after it.
-    if (run && o.kind === 'attack' && u.anchorSpeed > 0.5 * u.def.walkSpeed) u.chargeArmed = 2;
+    if (u.stance.walkOnly) run = false;
+    if (run && o.kind === 'attack' && u.stance.canCharge && u.anchorSpeed > 0.5 * u.def.walkSpeed) u.chargeArmed = 2;
     else u.chargeArmed -= DT;
     const ready = u.chargeArmed > 0 && u.chargeT <= 0 && u.chargeWindow <= 0;
     if (ready && !u.chargeReady) u.chargeSerial = (u.chargeSerial + 1) & 0xffff;
     u.chargeReady = ready;
-    u.speed = (run ? u.def.runSpeed : u.def.walkSpeed) * fs;
+    u.speed = (run ? u.def.runSpeed : u.def.walkSpeed) * fs * u.stance.speedMul;
     this.updateAnchorTrig(u);
     if ((this.tick + u.index) % 5 === 0) this.chooseFireTarget(u);
+    if (u.retreatT > 0) u.fireTarget = -1;
     if (!u.engaged && u.slotCount > u.alive && (this.tick + u.index) % 40 === 0) this.compactSlots(u);
   }
 
@@ -566,10 +652,53 @@ export class Battle {
     const uphill = -(slope.dx * nx + slope.dz * nz);
     const slopeMul = clamp(1 + uphill * 1.5, 0.55, 1.1);
     const cohesion = u.slotError > 3 ? 0.5 : 1;
-    const v = (run ? u.def.runSpeed : u.def.walkSpeed) * fs * slopeMul * cohesion * 0.92;
+    const v = (run && !u.stance.walkOnly ? u.def.runSpeed : u.def.walkSpeed) * fs * slopeMul * cohesion * u.stance.speedMul * 0.92;
     const stepLen = Math.min(dist, v * DT);
     u.ax += nx * stepLen;
     u.az += nz * stepLen;
+  }
+
+  /**
+   * Moves the anchor toward (tx, tz), detouring around the first other formation whose footprint
+   * the straight line crosses. `ignore` is the attack target, which the unit means to reach.
+   */
+  private pathTo(u: UnitState, tx: number, tz: number, facing: number, run: boolean, fs: number, marchTurn: boolean, ignore: number): void {
+    if ((this.tick + u.index) % 10 === 0) this.planDetour(u, tx, tz, ignore);
+    if (u.detour && sq(u.detourX - u.ax) + sq(u.detourZ - u.az) < 16) u.detour = false;
+    if (u.detour) this.moveAnchor(u, u.detourX, u.detourZ, facingOf(u.detourX - u.ax, u.detourZ - u.az), run, fs, true);
+    else this.moveAnchor(u, tx, tz, facing, run, fs, marchTurn);
+  }
+
+  private planDetour(u: UnitState, tx: number, tz: number, ignore: number): void {
+    u.detour = false;
+    const ex = tx - u.ax, ez = tz - u.az;
+    const len = Math.sqrt(ex * ex + ez * ez);
+    if (len < 10) return;
+    const dx = ex / len, dz = ez / len;
+    const half = u.width / 2;
+    let best: UnitState | null = null, bestT = Infinity, bestR = 0, bestCross = 0;
+    for (const o of this.units) {
+      if (o === u || o.index === ignore || o.gone || o.alive === 0 || o.fleeing) continue;
+      const cx = o.x - u.ax, cz = o.z - u.az;
+      const r = o.footprint + half + 4;
+      // Already touching it (engaged, or passing through a friend): no point steering around.
+      if (cx * cx + cz * cz < sq(o.footprint + 2)) continue;
+      const t = cx * dx + cz * dz;
+      if (t < 0 || t > len) continue;
+      const cross = dx * cz - dz * cx;
+      if (Math.abs(cross) >= r || t >= bestT) continue;
+      best = o;
+      bestT = t;
+      bestR = r;
+      bestCross = cross;
+    }
+    if (!best) return;
+    // Pass on the side of the blocker away from its center, a little beyond its edge.
+    const side = bestCross > 0 ? -1 : 1;
+    const px = -dz * side, pz = dx * side;
+    u.detour = true;
+    u.detourX = clamp(best.x + px * (bestR + 3), -this.halfSize + 10, this.halfSize - 10);
+    u.detourZ = clamp(best.z + pz * (bestR + 3), -this.halfSize + 10, this.halfSize - 10);
   }
 
   private updateFleeDir(u: UnitState): void {
@@ -590,8 +719,9 @@ export class Battle {
   }
 
   private skirmishCheck(u: UnitState): void {
-    if (!u.skirmish || !u.def.missile || u.def.cls !== 'missile' || u.engaged) return;
-    let best: UnitState | null = null, bestD = 40;
+    // Out of ammunition there is nothing to skirmish for, and endless kiting would stall the battle.
+    if (!u.skirmish || !u.def.missile || u.def.cls !== 'missile' || u.ammo <= 0 || u.engaged || u.retreatT > 0) return;
+    let best: UnitState | null = null, bestD = SKIRMISH_DISTANCE;
     for (const e of this.units) {
       if (e.side === u.side || e.gone || e.fleeing || e.def.cls === 'missile') continue;
       const d = Math.sqrt(sq(e.x - u.x) + sq(e.z - u.z));
@@ -606,7 +736,11 @@ export class Battle {
     const back = 45;
     const tx = clamp(u.x + (dx / d) * back, -this.halfSize + 20, this.halfSize - 20);
     const tz = clamp(u.z + (dz / d) * back, -this.halfSize + 20, this.halfSize - 20);
-    this.applyOrder(u, { kind: 'move', x: tx, z: tz, facing: facingOf(-dx, -dz), run: true });
+    // Pinned against the map edge there is nowhere left to run: stand and fight.
+    if (sq(tx - u.x) + sq(tz - u.z) < 15 * 15) return;
+    u.retreatX = tx;
+    u.retreatZ = tz;
+    u.retreatT = 8;
   }
 
   private chooseFireTarget(u: UnitState): void {
@@ -839,8 +973,8 @@ export class Battle {
     const charge = a.chargeBonusNow();
     const vsLarge = a.spear && d.isCav ? 1 : 0;
     const front = this.inFront(j, this.sx[i], this.sz[i]);
-    const ma = (ad.meleeAttack + charge + extraAttack + vsLarge * 12) * FATIGUE_COMBAT[a.fatigueIdx];
-    let md = dd.meleeDefense * FATIGUE_COMBAT[d.fatigueIdx] + (front ? dd.shield * 0.25 : 0);
+    const ma = (ad.meleeAttack + charge + extraAttack + vsLarge * 12 + a.stance.maAdd) * a.stance.maMul * FATIGUE_COMBAT[a.fatigueIdx];
+    let md = (dd.meleeDefense + d.stance.mdAdd) * FATIGUE_COMBAT[d.fatigueIdx] + (front ? dd.shield * 0.25 : 0);
     if (d.fleeing) md *= 0.4;
     if (this.sstun[j] > 0) md -= 15;
     this.recordAttackDirection(d, a.x, a.z);
@@ -898,17 +1032,44 @@ export class Battle {
       this.braceStrikes(i, j, t, u.def.chargeBonus + 20);
       return;
     }
-    if (u.isCav && !t.isCav) {
-      const p = clamp(((u.def.mass / t.def.mass) * speed) / u.def.runSpeed * 0.12, 0, 0.85);
-      this.knock(i, j, p);
-    }
+    const p = u.isCav && !t.isCav ? clamp(((u.def.mass / t.def.mass) * speed) / u.def.runSpeed * 0.12, 0, 0.85) : 0;
+    if (p > 0) this.knock(i, j, p);
     // The impact itself lands at full weight; DAMAGE_SCALE only slows the grind that follows.
-    this.strike(i, j, 0, u.def.chargeBonus, 1);
+    const impact = u.def.chargeBonus * u.stance.chargeMul;
+    this.strike(i, j, 0, impact, 1);
+    if (u.stance.penetrate > 0) this.penetrate(i, j, t, u.stance.penetrate, p, impact);
+  }
+
+  /** A wedge rider drives on past his first victim, bowling over the next men in his path. */
+  private penetrate(i: number, first: number, t: UnitState, count: number, knockP: number, impact: number): void {
+    const g = this.grid;
+    const xi = this.sx[i], zi = this.sz[i];
+    const vx = this.svx[i], vz = this.svz[i];
+    const cx = g.cx(xi), cz = g.cx(zi);
+    for (let k = 0; k < count; k++) {
+      let best = -1, bestD = 2.2 * 2.2;
+      for (let gz = Math.max(0, cz - 1); gz <= Math.min(g.dim - 1, cz + 1); gz++)
+        for (let gx = Math.max(0, cx - 1); gx <= Math.min(g.dim - 1, cx + 1); gx++)
+          for (let j = g.head[gz * g.dim + gx]; j >= 0; j = g.next[j]) {
+            if (j === first || !this.salive[j] || this.sunit[j] !== t.index || this.sstun[j] > 0) continue;
+            const dx = this.sx[j] - xi, dz = this.sz[j] - zi;
+            if (dx * vx + dz * vz <= 0) continue;
+            const d = dx * dx + dz * dz;
+            if (d < bestD || (d === bestD && j < best)) {
+              bestD = d;
+              best = j;
+            }
+          }
+      if (best < 0) return;
+      if (knockP > 0) this.knock(i, best, knockP);
+      else this.sstun[best] = Math.max(this.sstun[best], 0.5);
+      this.strike(i, best, 0, impact, 1);
+    }
   }
 
   /** The braced man and one braced neighbour set their spears against the charger. */
   private braceStrikes(i: number, j: number, t: UnitState, extraDamage: number): void {
-    this.strike(j, i, 25, extraDamage, 1);
+    this.strike(j, i, 25 + t.stance.braceBonus, extraDamage, 1);
     const g = this.grid;
     const cx = g.cx(this.sx[i]), cz = g.cx(this.sz[i]);
     let helper = -1, bestD = 2.5 * 2.5;
@@ -922,7 +1083,7 @@ export class Battle {
             helper = k;
           }
         }
-    if (helper >= 0 && this.salive[i]) this.strike(helper, i, 25, extraDamage, 1);
+    if (helper >= 0 && this.salive[i]) this.strike(helper, i, 25 + t.stance.braceBonus, extraDamage, 1);
   }
 
   private knock(i: number, j: number, p: number): void {
@@ -1060,7 +1221,8 @@ export class Battle {
     const vx = this.pvx[p], vz = this.pvz[p];
     const front = this.inFront(j, this.sx[j] - vx, this.sz[j] - vz);
     this.recordAttackDirection(d, owner.x, owner.z);
-    if (front && this.rng.next() * 100 < d.def.shield) return;
+    const block = d.stance.missileBlock > 0 ? d.stance.missileBlock * 100 : front ? d.def.shield : 0;
+    if (this.rng.next() * 100 < block) return;
     const mitigation = Math.min(0.9, (d.def.armor / 100) * this.rng.range(0.5, 1));
     this.damage(j, (w.damage * (1 - mitigation) + w.ap) * DAMAGE_SCALE, owner);
   }
@@ -1178,7 +1340,13 @@ export class Battle {
     if (this.generalAlive[u.side]) {
       if (!u.isGeneral && sq(this.sx[gen] - u.x) + sq(this.sz[gen] - u.z) < 70 * 70) m += 12;
     } else if (gen >= 0) m -= 15;
-    let encouraged = false, frightened = false, routers = 0;
+    m += u.stance.moraleAdd;
+    // An army that has lost most of its strength loses heart everywhere, as in Rome II.
+    // Measured on men still on the field, not on who is routing right now, so one wave of routs does not feed the next.
+    const kept = this.fieldStrength(u.side) / (this.startStrength[u.side] || 1);
+    if (kept < 0.4) m -= (0.4 - kept) * 110;
+    let encouraged = false, frightened = false, warcried = false, routers = 0;
+    u.inspired = false;
     let nearestEnemy: UnitState | null = null, nearestD = 120 * 120;
     for (const o of this.units) {
       if (o === u || o.gone) continue;
@@ -1186,8 +1354,10 @@ export class Battle {
       if (o.side === u.side) {
         if (o.fleeing && d2 < 50 * 50) routers++;
         else if (!o.fleeing && o.encourage && !o.isGeneral && d2 < 35 * 35) encouraged = true;
+        if (!o.fleeing && o.ability('inspire')?.active && d2 < INSPIRE_RADIUS * INSPIRE_RADIUS) u.inspired = true;
       } else if (!o.fleeing) {
         if (o.frighten && !u.frighten && d2 < 30 * 30) frightened = true;
+        if (o.ability('warcry')?.active && d2 < WARCRY_RADIUS * WARCRY_RADIUS) warcried = true;
         if (d2 < nearestD) {
           nearestD = d2;
           nearestEnemy = o;
@@ -1196,7 +1366,12 @@ export class Battle {
     }
     if (encouraged) m += 6;
     if (frightened) m -= 10;
-    m -= Math.min(3, routers) * 7;
+    if (warcried) m -= 6;
+    if (u.inspired || u.ability('inspire')?.active) {
+      u.inspired = true;
+      m += 10;
+    }
+    m -= Math.min(2, routers) * 5;
     m += FATIGUE_MORALE[u.fatigueIdx];
     if (nearestEnemy) {
       const dh = this.heights.at(u.x, u.z) - this.heights.at(nearestEnemy.x, nearestEnemy.z);
@@ -1212,20 +1387,7 @@ export class Battle {
     if (st === 'routing') {
       u.routT += DT;
       if (u.alive < u.startMen * 0.3) return this.shatter(u);
-      if (u.routT > 10 && !this.enemyNear(u, 60)) {
-        u.moraleState = 'rallying';
-        u.rallyT = 0;
-        u.morale = Math.max(u.morale, 20);
-        u.moraleTarget = Math.max(u.moraleTarget, 20);
-        u.ax = u.x;
-        u.az = u.z;
-        const e = this.nearestEnemyUnit(u, true);
-        if (e) u.facing = facingOf(e.x - u.x, e.z - u.z);
-        this.updateAnchorTrig(u);
-        u.order = HALT;
-        this.compactSlots(u);
-        this.out.events.push({ type: 'rally', unit: u.index });
-      }
+      if (u.routT > 10 && !this.enemyNear(u, 60)) this.rally(u);
       return;
     }
     if (st === 'rallying') {
@@ -1235,12 +1397,34 @@ export class Battle {
         return;
       }
     }
-    const m = u.morale;
+    // Inspired units cannot waver, so cannot break either.
+    const m = u.inspired ? Math.max(u.morale, 25) : u.morale;
     if (m < 0) return this.rout(u);
     u.moraleState = m >= 65 ? 'eager' : m >= 45 ? 'confident' : m >= 25 ? 'steady' : 'wavering';
   }
 
+  /** A routing unit stops, turns to face the enemy and re-forms where it stands. */
+  private rally(u: UnitState): void {
+    u.moraleState = 'rallying';
+    u.rallyT = 0;
+    u.morale = Math.max(u.morale, 20);
+    u.moraleTarget = Math.max(u.moraleTarget, 20);
+    u.ax = u.x;
+    u.az = u.z;
+    const e = this.nearestEnemyUnit(u, true);
+    if (e) u.facing = facingOf(e.x - u.x, e.z - u.z);
+    this.updateAnchorTrig(u);
+    u.order = HALT;
+    this.compactSlots(u);
+    this.out.events.push({ type: 'rally', unit: u.index });
+  }
+
   private rout(u: UnitState): void {
+    let dropped = false;
+    for (const a of u.abilities) dropped = a.cancel() || dropped;
+    if (dropped) this.restance(u);
+    u.retreatT = 0;
+    u.detour = false;
     u.routCount++;
     if (u.routCount >= 2 || u.alive < u.startMen * 0.3) return this.shatter(u);
     u.moraleState = 'routing';
@@ -1279,6 +1463,12 @@ export class Battle {
   }
 
   // ---------------------------------------------------------------- outcome
+
+  private fieldStrength(side: Side): number {
+    let s = 0;
+    for (const u of this.units) if (u.side === side && !u.gone && u.moraleState !== 'shattered') s += (u.alive * u.def.cost) / u.def.men;
+    return s;
+  }
 
   private computeStrength(): [number, number] {
     const s: [number, number] = [0, 0];
@@ -1360,10 +1550,14 @@ export class Battle {
     arr(this.powner, pc);
     arr(this.page, pc);
     for (const u of this.units) {
-      for (const v of [u.alive, u.kills, u.x, u.z, u.ax, u.az, u.facing, u.files, u.morale, u.moraleTarget, u.fatigue, u.ammo, u.chargeT, u.chargeWindow, u.chargeArmed, u.chargeSerial, u.routCount, u.routT, u.rallyT, u.lossRate, u.killRate, u.flankHits, u.rearHits, u.fireTarget, u.slotCount, u.leftCount, u.anchorSpeed])
+      for (const v of [u.alive, u.kills, u.x, u.z, u.ax, u.az, u.facing, u.files, u.morale, u.moraleTarget, u.fatigue, u.ammo, u.chargeT, u.chargeWindow, u.chargeArmed, u.chargeSerial, u.routCount, u.routT, u.rallyT, u.lossRate, u.killRate, u.flankHits, u.rearHits, u.fireTarget, u.slotCount, u.leftCount, u.anchorSpeed, u.retreatT, u.retreatX, u.retreatZ, u.detourX, u.detourZ, u.radius])
         num(v);
       mix(MORALE_CODE[u.moraleState]);
-      mix((u.engaged ? 1 : 0) | (u.wasEngaged ? 128 : 0) | (u.fireAtWill ? 2 : 0) | (u.skirmish ? 4 : 0) | (u.guard ? 8 : 0) | (u.gone ? 16 : 0) | (u.chargeReady ? 32 : 0) | (u.inRange ? 64 : 0));
+      mix((u.engaged ? 1 : 0) | (u.wasEngaged ? 128 : 0) | (u.fireAtWill ? 2 : 0) | (u.skirmish ? 4 : 0) | (u.guard ? 8 : 0) | (u.gone ? 16 : 0) | (u.chargeReady ? 32 : 0) | (u.inRange ? 64 : 0) | (u.detour ? 256 : 0) | (u.inspired ? 512 : 0));
+      for (const a of u.abilities) {
+        mix(ABILITY_PHASE_CODE[a.phase]);
+        num(a.remaining);
+      }
       const o = u.order;
       if (o.kind === 'move') {
         num(o.x);
@@ -1384,4 +1578,5 @@ export class Battle {
   }
 }
 
+const ABILITY_PHASE_CODE = { ready: 1, active: 2, cooldown: 3 } as const;
 const MORALE_CODE: Record<MoraleState, number> = { eager: 1, confident: 2, steady: 3, wavering: 4, routing: 5, rallying: 6, shattered: 7 };
