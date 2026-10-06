@@ -25,6 +25,6 @@ function captureShots(): Plugin {
 
 export default defineConfig({
   plugins: [captureShots()],
-  server: { port: 5173, strictPort: true },
+  server: { port: 5173, strictPort: true, watch: { ignored: ['**/public/assets/**', '**/art/**', '**/.audit/**', '**/shots/**', '**/tests/**', '**/scripts/**'] } },
   build: { target: 'es2022', chunkSizeWarningLimit: 2000 },
 });

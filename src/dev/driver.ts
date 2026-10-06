@@ -78,6 +78,28 @@ export function installDriver(app: App): void {
       await st.capture(name);
       return u.def.id;
     },
+    /** Screen position of a unit's centre, in CSS pixels. */
+    screenOf(index: number) {
+      const u = d().session!.view.units[index];
+      const st = d().stage;
+      st.cam.camera.updateMatrixWorld();
+      const p = { x: u.x, y: st.world.height(u.x, u.z) + 0.8, z: u.z };
+      const v = new (st.cam.camera.position.constructor as any)(p.x, p.y, p.z).project(st.cam.camera);
+      return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
+    },
+    pointer(type: 'pointerdown' | 'pointermove' | 'pointerup', x: number, y: number, button = 0, extra: Partial<PointerEventInit> = {}) {
+      const target = type === 'pointerdown' ? d().stage.canvas : window;
+      target.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button, bubbles: true, pointerId: 1, ...extra }));
+    },
+    click(x: number, y: number, button = 0, extra: Partial<PointerEventInit> = {}) {
+      driver.pointer('pointerdown', x, y, button, extra);
+      driver.pointer('pointerup', x, y, button, extra);
+    },
+    drag(x0: number, y0: number, x1: number, y1: number, button = 0) {
+      driver.pointer('pointerdown', x0, y0, button);
+      for (let k = 1; k <= 6; k++) driver.pointer('pointermove', x0 + ((x1 - x0) * k) / 6, y0 + ((y1 - y0) * k) / 6, button);
+      driver.pointer('pointerup', x1, y1, button);
+    },
     bench(n = 10) {
       return d().stage.bench(n, () => d().renderer.update(d().session!, performance.now() / 1000));
     },

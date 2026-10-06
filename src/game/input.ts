@@ -101,21 +101,29 @@ export class BattleInput {
     return null;
   }
 
-  /** Nearest unit to a ground point, by its living soldiers. */
+  /** Unit whose projected soldier is nearest the cursor, within a pixel radius that grows as men get closer. */
   unitAt(clientX: number, clientY: number): UnitIndex | null {
-    const g = this.groundAt(clientX, clientY);
-    if (!g) return null;
+    const cam = this.stage.cam.camera;
+    cam.updateMatrixWorld();
+    const m = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).elements;
     const s = this.session.view.soldiers;
+    const units = this.units();
+    const W = innerWidth, H = innerHeight;
+    const unitY = units.map((u) => this.stage.world.height(u.x, u.z) + (u.def.cls === 'cavalry' ? 1.4 : 0.9));
     let best = -1, bestD = Infinity;
     for (let i = 0; i < s.count; i++) {
       if (!s.alive[i]) continue;
-      const dx = s.x[i] - g.x, dz = s.z[i] - g.z;
-      const d = dx * dx + dz * dz;
-      if (d < bestD) { bestD = d; best = s.unit[i]; }
+      const x = s.x[i], z = s.z[i];
+      const y = unitY[s.unit[i]];
+      const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      if (w <= 0.1) continue;
+      const sx = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / w * 0.5 + 0.5) * W;
+      const sy = (-(m[1] * x + m[5] * y + m[9] * z + m[13]) / w * 0.5 + 0.5) * H;
+      const dx = sx - clientX, dy = sy - clientY;
+      const d = (dx * dx + dy * dy) * w * 0.02;
+      if (d < bestD && dx * dx + dy * dy < Math.max(64, (900 / w) ** 2)) { bestD = d; best = s.unit[i]; }
     }
-    if (best < 0) return null;
-    const lim = this.units()[best].def.cls === 'cavalry' ? 3.5 : 2.2;
-    return bestD < lim * lim ? best : null;
+    return best >= 0 ? best : null;
   }
 
   private down(e: PointerEvent): void {
