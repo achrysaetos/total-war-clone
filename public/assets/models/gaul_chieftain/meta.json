@@ -1,0 +1,55 @@
+{
+  "id": "gaul_chieftain",
+  "fps": 30,
+  "frameCount": 188,
+  "height": 2.48,
+  "radius": 0.941,
+  "clips": {
+    "idle": {
+      "start": 0,
+      "frames": 60,
+      "loop": true
+    },
+    "walk": {
+      "start": 60,
+      "frames": 32,
+      "loop": true
+    },
+    "run": {
+      "start": 92,
+      "frames": 20,
+      "loop": true
+    },
+    "attack": {
+      "start": 112,
+      "frames": 36,
+      "loop": true
+    },
+    "die": {
+      "start": 148,
+      "frames": 40,
+      "loop": false
+    }
+  },
+  "lods": [
+    {
+      "file": "lod0",
+      "vertexCount": 5139,
+      "triangles": 7606,
+      "texWidth": 256
+    },
+    {
+      "file": "lod1",
+      "vertexCount": 1289,
+      "triangles": 1186,
+      "texWidth": 256
+    },
+    {
+      "file": "lod2",
+      "vertexCount": 929,
+      "triangles": 337,
+      "texWidth": 256
+    }
+  ],
+  "seatHeight": 1.4
+}

@@ -1,0 +1,59 @@
+{
+  "id": "gaul_slinger",
+  "fps": 30,
+  "frameCount": 218,
+  "height": 1.46,
+  "radius": 0.367,
+  "clips": {
+    "idle": {
+      "start": 0,
+      "frames": 60,
+      "loop": true
+    },
+    "walk": {
+      "start": 60,
+      "frames": 32,
+      "loop": true
+    },
+    "run": {
+      "start": 92,
+      "frames": 20,
+      "loop": true
+    },
+    "attack": {
+      "start": 112,
+      "frames": 36,
+      "loop": true
+    },
+    "throw": {
+      "start": 148,
+      "frames": 30,
+      "loop": false
+    },
+    "die": {
+      "start": 178,
+      "frames": 40,
+      "loop": false
+    }
+  },
+  "lods": [
+    {
+      "file": "lod0",
+      "vertexCount": 4833,
+      "triangles": 7590,
+      "texWidth": 512
+    },
+    {
+      "file": "lod1",
+      "vertexCount": 1108,
+      "triangles": 1150,
+      "texWidth": 256
+    },
+    {
+      "file": "lod2",
+      "vertexCount": 919,
+      "triangles": 338,
+      "texWidth": 256
+    }
+  ]
+}

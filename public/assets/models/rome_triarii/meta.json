@@ -1,0 +1,54 @@
+{
+  "id": "rome_triarii",
+  "fps": 30,
+  "frameCount": 188,
+  "height": 2.444,
+  "radius": 0.584,
+  "clips": {
+    "idle": {
+      "start": 0,
+      "frames": 60,
+      "loop": true
+    },
+    "walk": {
+      "start": 60,
+      "frames": 32,
+      "loop": true
+    },
+    "run": {
+      "start": 92,
+      "frames": 20,
+      "loop": true
+    },
+    "attack": {
+      "start": 112,
+      "frames": 36,
+      "loop": true
+    },
+    "die": {
+      "start": 148,
+      "frames": 40,
+      "loop": false
+    }
+  },
+  "lods": [
+    {
+      "file": "lod0",
+      "vertexCount": 4985,
+      "triangles": 7650,
+      "texWidth": 256
+    },
+    {
+      "file": "lod1",
+      "vertexCount": 1132,
+      "triangles": 1188,
+      "texWidth": 256
+    },
+    {
+      "file": "lod2",
+      "vertexCount": 902,
+      "triangles": 325,
+      "texWidth": 256
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "id": "rome_archer",
+  "fps": 30,
+  "frameCount": 218,
+  "height": 1.615,
+  "radius": 0.577,
+  "clips": {
+    "idle": {
+      "start": 0,
+      "frames": 60,
+      "loop": true
+    },
+    "walk": {
+      "start": 60,
+      "frames": 32,
+      "loop": true
+    },
+    "run": {
+      "start": 92,
+      "frames": 20,
+      "loop": true
+    },
+    "attack": {
+      "start": 112,
+      "frames": 36,
+      "loop": true
+    },
+    "throw": {
+      "start": 148,
+      "frames": 30,
+      "loop": false
+    },
+    "die": {
+      "start": 178,
+      "frames": 40,
+      "loop": false
+    }
+  },
+  "lods": [
+    {
+      "file": "lod0",
+      "vertexCount": 4763,
+      "triangles": 7594,
+      "texWidth": 512
+    },
+    {
+      "file": "lod1",
+      "vertexCount": 1045,
+      "triangles": 1140,
+      "texWidth": 256
+    },
+    {
+      "file": "lod2",
+      "vertexCount": 850,
+      "triangles": 326,
+      "texWidth": 256
+    }
+  ]
+}

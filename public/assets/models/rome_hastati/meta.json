@@ -1,0 +1,59 @@
+{
+  "id": "rome_hastati",
+  "fps": 30,
+  "frameCount": 218,
+  "height": 1.86,
+  "radius": 0.962,
+  "clips": {
+    "idle": {
+      "start": 0,
+      "frames": 60,
+      "loop": true
+    },
+    "walk": {
+      "start": 60,
+      "frames": 32,
+      "loop": true
+    },
+    "run": {
+      "start": 92,
+      "frames": 20,
+      "loop": true
+    },
+    "attack": {
+      "start": 112,
+      "frames": 36,
+      "loop": true
+    },
+    "throw": {
+      "start": 148,
+      "frames": 30,
+      "loop": false
+    },
+    "die": {
+      "start": 178,
+      "frames": 40,
+      "loop": false
+    }
+  },
+  "lods": [
+    {
+      "file": "lod0",
+      "vertexCount": 5065,
+      "triangles": 7646,
+      "texWidth": 512
+    },
+    {
+      "file": "lod1",
+      "vertexCount": 1191,
+      "triangles": 1183,
+      "texWidth": 256
+    },
+    {
+      "file": "lod2",
+      "vertexCount": 882,
+      "triangles": 324,
+      "texWidth": 256
+    }
+  ]
+}

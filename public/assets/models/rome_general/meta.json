@@ -1,0 +1,55 @@
+{
+  "id": "rome_general",
+  "fps": 30,
+  "frameCount": 188,
+  "height": 2.438,
+  "radius": 0.792,
+  "clips": {
+    "idle": {
+      "start": 0,
+      "frames": 60,
+      "loop": true
+    },
+    "walk": {
+      "start": 60,
+      "frames": 32,
+      "loop": true
+    },
+    "run": {
+      "start": 92,
+      "frames": 20,
+      "loop": true
+    },
+    "attack": {
+      "start": 112,
+      "frames": 36,
+      "loop": true
+    },
+    "die": {
+      "start": 148,
+      "frames": 40,
+      "loop": false
+    }
+  },
+  "lods": [
+    {
+      "file": "lod0",
+      "vertexCount": 4949,
+      "triangles": 7612,
+      "texWidth": 256
+    },
+    {
+      "file": "lod1",
+      "vertexCount": 1172,
+      "triangles": 1177,
+      "texWidth": 256
+    },
+    {
+      "file": "lod2",
+      "vertexCount": 889,
+      "triangles": 323,
+      "texWidth": 256
+    }
+  ],
+  "seatHeight": 1.4
+}

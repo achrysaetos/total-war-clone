@@ -1,0 +1,54 @@
+{
+  "id": "gaul_swordsman",
+  "fps": 30,
+  "frameCount": 188,
+  "height": 1.786,
+  "radius": 0.831,
+  "clips": {
+    "idle": {
+      "start": 0,
+      "frames": 60,
+      "loop": true
+    },
+    "walk": {
+      "start": 60,
+      "frames": 32,
+      "loop": true
+    },
+    "run": {
+      "start": 92,
+      "frames": 20,
+      "loop": true
+    },
+    "attack": {
+      "start": 112,
+      "frames": 36,
+      "loop": true
+    },
+    "die": {
+      "start": 148,
+      "frames": 40,
+      "loop": false
+    }
+  },
+  "lods": [
+    {
+      "file": "lod0",
+      "vertexCount": 4889,
+      "triangles": 7602,
+      "texWidth": 256
+    },
+    {
+      "file": "lod1",
+      "vertexCount": 1103,
+      "triangles": 1152,
+      "texWidth": 256
+    },
+    {
+      "file": "lod2",
+      "vertexCount": 911,
+      "triangles": 337,
+      "texWidth": 256
+    }
+  ]
+}
