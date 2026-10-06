@@ -40,7 +40,7 @@ export class Particles {
         varying float vA; varying vec3 vC;
         void main(){
           vec2 d = gl_PointCoord - .5; float r = length(d);
-          float a = smoothstep(.5, .1, r) * vA;
+          float a = smoothstep(.5, .1, r) * vA * .55;
           if (a < .01) discard;
           gl_FragColor = vec4(vC, a);
           #include <tonemapping_fragment>
@@ -72,7 +72,7 @@ export class Particles {
       if (!cav && Math.random() < 0.6) continue;
       this.dustBudget--;
       const x = s.x[i] + (Math.random() - 0.5), z = s.z[i] + (Math.random() - 0.5);
-      this.emit(x, height(x, z) + 0.3, z, cav ? 3.2 : 2.2, cav ? 4.5 : 2.6, 0.62, 0.53, 0.4, now);
+      this.emit(x, height(x, z) + 0.3, z, cav ? 3.2 : 2.2, cav ? 4.5 : 2.6, 0.42, 0.36, 0.27, now);
     }
     this.dustBudget = Math.min(this.dustBudget, 40);
     for (let i = 0; i < s.count; i++) {
