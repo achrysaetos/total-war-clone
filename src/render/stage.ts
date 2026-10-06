@@ -8,7 +8,7 @@ import { LOD } from './battlerender';
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  readonly world: World;
+  world: World;
   readonly cam: BattleCamera;
   private readonly frameTimes: number[] = [];
 
@@ -74,6 +74,13 @@ export class Stage {
     if (sh.mapSize.x !== size) { sh.mapSize.set(size, size); sh.map?.dispose(); sh.map = null; }
     this.world.setGrassDensity({ high: 1, medium: 0.55, low: 0.25 }[q]);
     Object.assign(LOD, { high: { near: 30, mid: 95 }, medium: { near: 20, mid: 65 }, low: { near: 12, mid: 40 } }[q]);
+  }
+
+  /** Rebuilds the battlefield for another map seed, keeping camera, renderer and units. */
+  setMap(mapSeed: number, lighting: Lighting): void {
+    if (this.world.terrain.seed === mapSeed) return;
+    this.world.dispose();
+    this.world = new World(this.scene, this.renderer, mapSeed, lighting);
   }
 
   fps(): number {

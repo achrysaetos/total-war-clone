@@ -7,12 +7,13 @@ export function installDriver(app: App): void {
   const d = () => app.debug();
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const driver = {
-    async newBattle(opts: { spectate?: boolean; scale?: number; faction?: 'rome' | 'gaul'; lighting?: 'golden' | 'midday' | 'overcast' } = {}) {
+    async newBattle(opts: { spectate?: boolean; scale?: number; faction?: 'rome' | 'gaul'; lighting?: 'golden' | 'midday' | 'overcast'; map?: number } = {}) {
       const start = document.querySelector<HTMLElement>('[data-start]');
       if (!start) app.showSetup();
       if (opts.faction) document.querySelector<HTMLElement>(`[data-faction="${opts.faction}"]`)?.click();
       if (opts.spectate) document.querySelector<HTMLElement>('[data-spectate]')?.click();
       if (opts.scale) document.querySelector<HTMLElement>(`[data-scale="${opts.scale}"]`)?.click();
+      if (opts.map) document.querySelector<HTMLElement>(`[data-map="${opts.map}"]`)?.click();
       if (opts.lighting) document.querySelector<HTMLElement>(`[data-light="${opts.lighting}"]`)?.click();
       document.querySelector<HTMLElement>('[data-start]')!.click();
       for (let i = 0; i < 100 && !d().session; i++) await wait(100);

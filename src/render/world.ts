@@ -59,6 +59,7 @@ export class World {
   private readonly grassCapacity = 600_000;
   private readonly grassOrigin = { value: new THREE.Vector2() };
   readonly terrainMeshes: THREE.Mesh[] = [];
+  private readonly root = new THREE.Group();
   private readonly trampleData = new Uint8Array(TRAMPLE_SIZE * TRAMPLE_SIZE);
   readonly trampleTex = new THREE.DataTexture(this.trampleData, TRAMPLE_SIZE, TRAMPLE_SIZE, THREE.RedFormat, THREE.UnsignedByteType);
 
@@ -73,7 +74,8 @@ export class World {
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 48, 24), this.skyMat);
     this.sky.frustumCulled = false;
     this.sky.renderOrder = -1;
-    scene.add(this.sky);
+    scene.add(this.root);
+    this.root.add(this.sky);
     scene.fog = new THREE.FogExp2(lighting.fog, lighting.fogDensity);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -88,15 +90,15 @@ export class World {
     this.sun.shadow.mapSize.set(4096, 4096);
     this.sun.shadow.bias = -0.0003;
     this.sun.shadow.normalBias = 0.04;
-    scene.add(this.sun, this.sun.target);
+    this.root.add(this.sun, this.sun.target);
     this.hemi.color.copy(lighting.zenith).lerp(new THREE.Color(1, 1, 1), 0.55);
     this.hemi.groundColor.set(0x5a4a30);
     this.hemi.intensity = 0.55;
-    scene.add(this.hemi);
+    this.root.add(this.hemi);
 
     this.buildTerrain();
     this.grass = this.buildGrass();
-    scene.add(this.grass);
+    this.root.add(this.grass);
     this.buildTrees(mapSeed);
   }
 
@@ -115,6 +117,17 @@ export class World {
     const envScene = new THREE.Scene();
     envScene.add(new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), this.skyMat));
     this.scene.environment = pmrem.fromScene(envScene, 0.03).texture;
+  }
+
+  /** Removes everything this world added and frees its GPU memory. */
+  dispose(): void {
+    this.scene.remove(this.root);
+    this.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+    });
+    this.sun.shadow.map?.dispose();
+    for (const t of [this.heightTex, this.groundTex, this.trampleTex]) t.dispose();
   }
 
   height(x: number, z: number): number {
@@ -244,7 +257,7 @@ export class World {
     const outer = new THREE.PlaneGeometry(14000, 14000, 220, 220).rotateX(-Math.PI / 2);
     this.displace(outer, HM_EXTENT / 2 - 40);
     const outerMesh = new THREE.Mesh(outer, mat);
-    for (const m of [innerMesh, outerMesh]) { this.scene.add(m); this.terrainMeshes.push(m); }
+    for (const m of [innerMesh, outerMesh]) { this.root.add(m); this.terrainMeshes.push(m); }
   }
 
   /** Writes heights. Outer ring vertices inside the inner patch drop below it so they never z-fight. */
@@ -362,7 +375,7 @@ export class World {
           mesh.castShadow = true; mesh.receiveShadow = !isLow;
           mesh.computeBoundingSphere();
           (isLow ? lo : hi).push(mesh);
-          this.scene.add(mesh);
+          this.root.add(mesh);
         }
       });
       this.treeTiles.push({ center, hi, lo });

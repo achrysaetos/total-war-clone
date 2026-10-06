@@ -73,9 +73,11 @@ export class App {
   async startDeploy(choice: BattleChoice): Promise<void> {
     this.teardown();
     this.lastChoice = choice;
+    const mapSeed = choice.mapSeed ?? 7;
+    this.stage.setMap(mapSeed, LIGHTING[choice.lighting]);
     this.stage.world.setLighting(LIGHTING[choice.lighting]);
     this.stage.setQuality(choice.quality ?? 'medium');
-    const setup = makeCustomBattle({ seed: choice.seed, rome: choice.armies.rome, gaul: choice.armies.gaul, unitScale: choice.unitScale });
+    const setup = makeCustomBattle({ seed: choice.seed, mapSeed, rome: choice.armies.rome, gaul: choice.armies.gaul, unitScale: choice.unitScale });
     this.phase = { kind: 'deploy', choice, setup };
     const side = this.playerSide;
     const session = new BattleSession(setup, side, choice.spectate);

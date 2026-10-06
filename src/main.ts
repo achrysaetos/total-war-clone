@@ -24,6 +24,6 @@ if (params.get('dev') === 'crowd') {
 } else {
   const app = new App(canvas);
   app.showSetup();
-  if (import.meta.env.DEV) (await import('./dev/driver')).installDriver(app);
+  if (import.meta.env.DEV || params.has('driver')) (await import('./dev/driver')).installDriver(app);
   Object.assign(window, { app, stage: app.stage });
 }
