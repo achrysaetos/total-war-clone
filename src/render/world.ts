@@ -92,6 +92,23 @@ export class World {
     this.buildTrees(mapSeed);
   }
 
+  /** Switches time of day in place: sky, sun, fog and environment reflections. */
+  setLighting(L: Lighting): void {
+    const u = this.skyMat.uniforms;
+    u.sunDir.value = L.sunDir; u.zenith.value = L.zenith; u.horizon.value = L.horizon; u.sunColor.value = L.sunColor; u.cover.value = L.cloudCover;
+    (this as { lighting: Lighting }).lighting = L;
+    (this.scene.fog as THREE.FogExp2).color.copy(L.fog);
+    (this.scene.fog as THREE.FogExp2).density = L.fogDensity;
+    this.sun.color.copy(L.sunColor);
+    this.sun.intensity = L.sunIntensity;
+    this.hemi.color.copy(L.zenith).lerp(new THREE.Color(1, 1, 1), 0.55);
+    this.renderer.toneMappingExposure = L.exposure;
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new THREE.Scene();
+    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), this.skyMat));
+    this.scene.environment = pmrem.fromScene(envScene, 0.03).texture;
+  }
+
   height(x: number, z: number): number {
     return this.terrain.height(x, z);
   }

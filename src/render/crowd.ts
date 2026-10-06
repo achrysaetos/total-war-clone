@@ -90,6 +90,7 @@ export class ModelCrowd {
 
   constructor(readonly asset: ModelAsset, capacity: number, scene: THREE.Scene) {
     this.batches = asset.lods.map((lod) => new LodBatch(lod, capacity));
+    if (this.batches.length > 2) this.batches[2].mesh.castShadow = false;
     this.fps = asset.meta.fps;
     for (const b of this.batches) scene.add(b.mesh);
   }
