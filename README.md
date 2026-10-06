@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. Choose a side, both armies, the unit size and the time of day, then deploy and fight.
+Open http://localhost:5173. Choose a side (or watch AI vs AI), both armies, the unit size, the time of day and a graphics preset, then deploy and fight. On an M1, Medium graphics with Medium units is the comfortable default.
 
 Other commands:
 
@@ -37,6 +37,7 @@ Other commands:
 | Backspace | Halt. |
 | R / F / X / G | Run by default, fire at will, skirmish, guard. |
 | Ctrl+1–9, 1–9 | Set and recall control groups. |
+| T / Y / U | Unit abilities: testudo, shield wall or wedge / war cry or inspire / rally. |
 | Esc | Pause menu: resume, restart, concede, quit. |
 | M | Mute. |
 
