@@ -20,6 +20,7 @@ import { unitDef } from './units';
 import { AbilitySlot, INSPIRE_RADIUS, RALLY_RADIUS, WARCRY_RADIUS, stanceOf, type Stance } from './abilities';
 import { makeTerrain, type Terrain } from './terrain';
 import { SpatialGrid } from './grid';
+import { NavGrid, type Footprint } from './nav';
 import { Rng, clamp, cos, facingOf, sin, sq, turnToward, wrapAngle } from './math';
 
 const G = 9.81;
@@ -37,6 +38,10 @@ const BODY_HEIGHT = 1.8;
 const GENERAL_HP_MULT = 3;
 /** Skirmishers start falling back when enemy melee troops come this close. */
 const SKIRMISH_DISTANCE = 55;
+const MAX_WAYPOINTS = 32;
+/** Ticks between rebuilds of the navigation grid, and the most route plans run in one tick. */
+const NAV_REBUILD_TICKS = 10;
+const PLANS_PER_TICK = 3;
 
 const FATIGUE_LIMITS = [0.2, 0.4, 0.6, 0.8] as const;
 const FATIGUE_STATES: readonly FatigueState[] = ['fresh', 'active', 'winded', 'tired', 'exhausted'];
@@ -95,10 +100,13 @@ class UnitState implements UnitView {
   retreatT = 0;
   retreatX = 0;
   retreatZ = 0;
-  /** Detour waypoint around another unit's footprint, when the straight path is blocked. */
-  detour = false;
-  detourX = 0;
-  detourZ = 0;
+  /** Planned route as x,z waypoints; the last one is the goal it was planned for. */
+  readonly path = new Float32Array(2 * MAX_WAYPOINTS);
+  pathLen = 0;
+  pathIdx = 0;
+  /** Goal of the last plan attempt, successful or not. */
+  planGX = 1e9;
+  planGZ = 1e9;
   /** How far a man may leave his slot to fight. */
   readonly leash: number;
   readonly reach: number;
@@ -198,6 +206,11 @@ class UnitState implements UnitView {
   }
 }
 
+/** 0 below lo, 1 above hi, linear between. */
+function ramp(v: number, lo: number, hi: number): number {
+  return v <= lo ? 0 : v >= hi ? 1 : (v - lo) / (hi - lo);
+}
+
 export function defaultFiles(def: UnitDef, men: number): number {
   const depth = def.cls === 'cavalry' ? 3 : def.cls === 'missile' ? 4 : 5;
   return Math.max(1, Math.ceil(men / depth));
@@ -252,6 +265,8 @@ export class Battle {
   private readonly generalAlive: [boolean, boolean] = [false, false];
   private readonly out: MutableBattleView;
   private tick = 0;
+  private readonly nav: NavGrid;
+  private plansLeft = 0;
   private startStrength: [number, number] = [1, 1];
 
   // Soldiers, struct of arrays. x/z/facing/anim/animTime/unit/alive/left are shared with the view.
@@ -322,6 +337,7 @@ export class Battle {
     this.srad = new Float32Array(total);
     this.smass = new Float32Array(total);
     this.grid = new SpatialGrid(setup.halfSize, CELL, total);
+    this.nav = new NavGrid(setup.halfSize);
 
     let next = 0;
     setup.armies.forEach((army, s) => {
@@ -405,6 +421,8 @@ export class Battle {
     this.out.events.length = 0;
     for (const c of commands) this.applyCommand(c);
     this.grid.build(this.sx, this.sz, this.salive, this.n);
+    if (this.tick % NAV_REBUILD_TICKS === 0) this.rebuildNav();
+    this.plansLeft = PLANS_PER_TICK;
     for (const u of this.units) this.unitPre(u);
     this.stepSoldiers();
     this.separate();
@@ -659,46 +677,47 @@ export class Battle {
   }
 
   /**
-   * Moves the anchor toward (tx, tz), detouring around the first other formation whose footprint
-   * the straight line crosses. `ignore` is the attack target, which the unit means to reach.
+   * Moves the anchor toward (tx, tz) along a planned route around other formations.
+   * `ignore` is the attack target, which the unit means to reach. Close goals go straight.
    */
   private pathTo(u: UnitState, tx: number, tz: number, facing: number, run: boolean, fs: number, marchTurn: boolean, ignore: number): void {
-    if ((this.tick + u.index) % 10 === 0) this.planDetour(u, tx, tz, ignore);
-    if (u.detour && sq(u.detourX - u.ax) + sq(u.detourZ - u.az) < 16) u.detour = false;
-    if (u.detour) this.moveAnchor(u, u.detourX, u.detourZ, facingOf(u.detourX - u.ax, u.detourZ - u.az), run, fs, true);
-    else this.moveAnchor(u, tx, tz, facing, run, fs, marchTurn);
+    // Close in, or already fighting, units go straight: planning there is costly and pointless.
+    const far = !u.engaged && sq(tx - u.ax) + sq(tz - u.az) > 40 * 40;
+    if (!far) u.pathLen = 0;
+    else {
+      const goalMoved = sq(tx - u.planGX) + sq(tz - u.planGZ) > 8 * 8;
+      // Re-plan when the goal moves, and every 2 s in case the field changed; stagger by unit.
+      // A failed plan is not retried until one of those happens.
+      if ((goalMoved || (this.tick + u.index * 7) % 40 === 0) && this.plansLeft > 0) {
+        this.plansLeft--;
+        u.planGX = tx;
+        u.planGZ = tz;
+        const n = this.nav.plan(u.ax, u.az, tx, tz, u.width / 2 + 5, u.index, ignore, u.path);
+        u.pathLen = n > 0 ? n : 0;
+        u.pathIdx = 0;
+      }
+    }
+    if (u.pathLen > 1) {
+      while (u.pathIdx < u.pathLen - 1 && sq(u.path[2 * u.pathIdx] - u.ax) + sq(u.path[2 * u.pathIdx + 1] - u.az) < 25) u.pathIdx++;
+      if (u.pathIdx < u.pathLen - 1) {
+        const wx = u.path[2 * u.pathIdx], wz = u.path[2 * u.pathIdx + 1];
+        this.moveAnchor(u, wx, wz, facingOf(wx - u.ax, wz - u.az), run, fs, true);
+        return;
+      }
+    }
+    this.moveAnchor(u, tx, tz, facing, run, fs, marchTurn);
   }
 
-  private planDetour(u: UnitState, tx: number, tz: number, ignore: number): void {
-    u.detour = false;
-    const ex = tx - u.ax, ez = tz - u.az;
-    const len = Math.sqrt(ex * ex + ez * ez);
-    if (len < 10) return;
-    const dx = ex / len, dz = ez / len;
-    const half = u.width / 2;
-    let best: UnitState | null = null, bestT = Infinity, bestR = 0, bestCross = 0;
-    for (const o of this.units) {
-      if (o === u || o.index === ignore || o.gone || o.alive === 0 || o.fleeing) continue;
-      const cx = o.x - u.ax, cz = o.z - u.az;
-      const r = o.footprint + half + 4;
-      // Already touching it (engaged, or passing through a friend): no point steering around.
-      if (cx * cx + cz * cz < sq(o.footprint + 2)) continue;
-      const t = cx * dx + cz * dz;
-      if (t < 0 || t > len) continue;
-      const cross = dx * cz - dz * cx;
-      if (Math.abs(cross) >= r || t >= bestT) continue;
-      best = o;
-      bestT = t;
-      bestR = r;
-      bestCross = cross;
+  private rebuildNav(): void {
+    const prints: Footprint[] = [];
+    for (const u of this.units) {
+      if (u.gone || u.alive === 0 || u.fleeing) continue;
+      const [sf, sr] = u.stance.spacing;
+      // A fighting block bulges past its slots by about its mean slot error.
+      const bulge = u.slotError;
+      prints.push({ index: u.index, x: u.x, z: u.z, sinF: u.sinF, cosF: u.cosF, halfWidth: u.width / 2 + sf + bulge, halfDepth: u.depth / 2 + sr + bulge });
     }
-    if (!best) return;
-    // Pass on the side of the blocker away from its center, a little beyond its edge.
-    const side = bestCross > 0 ? -1 : 1;
-    const px = -dz * side, pz = dx * side;
-    u.detour = true;
-    u.detourX = clamp(best.x + px * (bestR + 3), -this.halfSize + 10, this.halfSize - 10);
-    u.detourZ = clamp(best.z + pz * (bestR + 3), -this.halfSize + 10, this.halfSize - 10);
+    this.nav.rebuild(prints);
   }
 
   private updateFleeDir(u: UnitState): void {
@@ -1334,29 +1353,30 @@ export class Battle {
     m -= (1 - u.alive / men) * 50;
     m -= Math.min(30, (u.lossRate / men) * 120);
     if (u.engaged) m += clamp(((u.killRate - u.lossRate) / men) * 100, -8, 8);
-    if (u.rearHits > 2) m -= 35;
-    else if (u.flankHits > 2) m -= 15;
+    // Every modifier below ramps in over a range instead of switching at a threshold: hard steps made
+    // whole armies flip between holding and breaking on tiny stat changes.
+    m -= Math.max(35 * ramp(u.rearHits, 0.5, 5), 15 * ramp(u.flankHits, 0.5, 5));
     const gen = this.generalSoldier[u.side];
     if (this.generalAlive[u.side]) {
-      if (!u.isGeneral && sq(this.sx[gen] - u.x) + sq(this.sz[gen] - u.z) < 70 * 70) m += 12;
+      if (!u.isGeneral) m += 12 * (1 - ramp(Math.sqrt(sq(this.sx[gen] - u.x) + sq(this.sz[gen] - u.z)), 50, 90));
     } else if (gen >= 0) m -= 15;
     m += u.stance.moraleAdd;
     // An army that has lost most of its strength loses heart everywhere, as in Rome II.
     // Measured on men still on the field, not on who is routing right now, so one wave of routs does not feed the next.
     const kept = this.fieldStrength(u.side) / (this.startStrength[u.side] || 1);
-    if (kept < 0.4) m -= (0.4 - kept) * 110;
-    let encouraged = false, frightened = false, warcried = false, routers = 0;
+    m -= 35 * ramp(0.45 - kept, 0, 0.4);
+    let encouraged = false, frightened = 0, warcried = false, routers = 0;
     u.inspired = false;
     let nearestEnemy: UnitState | null = null, nearestD = 120 * 120;
     for (const o of this.units) {
       if (o === u || o.gone) continue;
       const d2 = sq(o.x - u.x) + sq(o.z - u.z);
       if (o.side === u.side) {
-        if (o.fleeing && d2 < 50 * 50) routers++;
+        if (o.fleeing && d2 < 50 * 50) routers += 1 - ramp(Math.sqrt(d2), 20, 50);
         else if (!o.fleeing && o.encourage && !o.isGeneral && d2 < 35 * 35) encouraged = true;
         if (!o.fleeing && o.ability('inspire')?.active && d2 < INSPIRE_RADIUS * INSPIRE_RADIUS) u.inspired = true;
       } else if (!o.fleeing) {
-        if (o.frighten && !u.frighten && d2 < 30 * 30) frightened = true;
+        if (o.frighten && !u.frighten && d2 < 40 * 40) frightened = Math.max(frightened, 1 - ramp(Math.sqrt(d2), 20, 40));
         if (o.ability('warcry')?.active && d2 < WARCRY_RADIUS * WARCRY_RADIUS) warcried = true;
         if (d2 < nearestD) {
           nearestD = d2;
@@ -1365,18 +1385,17 @@ export class Battle {
       }
     }
     if (encouraged) m += 6;
-    if (frightened) m -= 10;
+    m -= 10 * frightened;
     if (warcried) m -= 6;
     if (u.inspired || u.ability('inspire')?.active) {
       u.inspired = true;
       m += 10;
     }
-    m -= Math.min(2, routers) * 5;
+    m -= Math.min(2, routers) * 4;
     m += FATIGUE_MORALE[u.fatigueIdx];
     if (nearestEnemy) {
       const dh = this.heights.at(u.x, u.z) - this.heights.at(nearestEnemy.x, nearestEnemy.z);
-      if (dh > 4) m += 5;
-      else if (dh < -4) m -= 5;
+      m += 5 * clamp(dh / 6, -1, 1);
     }
     return m;
   }
@@ -1392,7 +1411,8 @@ export class Battle {
     }
     if (st === 'rallying') {
       u.rallyT += DT;
-      if (u.rallyT < 6) {
+      // Rallying lasts until the men have regrouped around the new formation, up to 20 s.
+      if (u.rallyT < 6 || (u.slotError > 4 && u.rallyT < 20)) {
         if (u.morale < 0) this.rout(u);
         return;
       }
@@ -1424,7 +1444,7 @@ export class Battle {
     for (const a of u.abilities) dropped = a.cancel() || dropped;
     if (dropped) this.restance(u);
     u.retreatT = 0;
-    u.detour = false;
+    u.pathLen = 0;
     u.routCount++;
     if (u.routCount >= 2 || u.alive < u.startMen * 0.3) return this.shatter(u);
     u.moraleState = 'routing';
@@ -1550,10 +1570,11 @@ export class Battle {
     arr(this.powner, pc);
     arr(this.page, pc);
     for (const u of this.units) {
-      for (const v of [u.alive, u.kills, u.x, u.z, u.ax, u.az, u.facing, u.files, u.morale, u.moraleTarget, u.fatigue, u.ammo, u.chargeT, u.chargeWindow, u.chargeArmed, u.chargeSerial, u.routCount, u.routT, u.rallyT, u.lossRate, u.killRate, u.flankHits, u.rearHits, u.fireTarget, u.slotCount, u.leftCount, u.anchorSpeed, u.retreatT, u.retreatX, u.retreatZ, u.detourX, u.detourZ, u.radius])
+      for (const v of [u.alive, u.kills, u.x, u.z, u.ax, u.az, u.facing, u.files, u.morale, u.moraleTarget, u.fatigue, u.ammo, u.chargeT, u.chargeWindow, u.chargeArmed, u.chargeSerial, u.routCount, u.routT, u.rallyT, u.lossRate, u.killRate, u.flankHits, u.rearHits, u.fireTarget, u.slotCount, u.leftCount, u.anchorSpeed, u.retreatT, u.retreatX, u.retreatZ, u.radius, u.pathLen, u.pathIdx, u.planGX, u.planGZ])
         num(v);
       mix(MORALE_CODE[u.moraleState]);
-      mix((u.engaged ? 1 : 0) | (u.wasEngaged ? 128 : 0) | (u.fireAtWill ? 2 : 0) | (u.skirmish ? 4 : 0) | (u.guard ? 8 : 0) | (u.gone ? 16 : 0) | (u.chargeReady ? 32 : 0) | (u.inRange ? 64 : 0) | (u.detour ? 256 : 0) | (u.inspired ? 512 : 0));
+      mix((u.engaged ? 1 : 0) | (u.wasEngaged ? 128 : 0) | (u.fireAtWill ? 2 : 0) | (u.skirmish ? 4 : 0) | (u.guard ? 8 : 0) | (u.gone ? 16 : 0) | (u.chargeReady ? 32 : 0) | (u.inRange ? 64 : 0) | (u.inspired ? 512 : 0));
+      arr(u.path, 2 * u.pathLen);
       for (const a of u.abilities) {
         mix(ABILITY_PHASE_CODE[a.phase]);
         num(a.remaining);

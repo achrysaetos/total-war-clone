@@ -10,7 +10,8 @@ const arg = (name: string, fallback: number): number => {
 
 const seed = arg('seed', 1);
 const scale = arg('scale', 1);
-const battle = new Battle(makeCustomBattle({ seed, unitScale: scale }));
+const mapSeed = arg('map', 7);
+const battle = new Battle(makeCustomBattle({ seed, unitScale: scale, mapSeed }));
 const ais = [new BattleAI(0), new BattleAI(1)];
 
 const sideSummary = (v: BattleView, side: Side): string => {
@@ -22,7 +23,7 @@ const sideSummary = (v: BattleView, side: Side): string => {
   return `${men}/${start} men, ${routing} routing, ${gone} gone`;
 };
 
-console.log(`seed ${seed}, ${battle.n} soldiers, scale ${scale}`);
+console.log(`seed ${seed}, map ${mapSeed}, ${battle.n} soldiers, scale ${scale}`);
 let simMs = 0;
 let lastReport = 0;
 while (!battle.view().result) {
