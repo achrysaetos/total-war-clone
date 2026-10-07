@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { cpus, loadavg } from 'node:os';
+
+/** Timing is only meaningful when other work is not competing for the CPU. */
+const busy = loadavg()[0] > cpus().length;
 import { Battle } from '../src/sim/battle';
 import { makeCustomBattle } from '../src/sim/setup';
 import { BattleAI } from '../src/sim/ai';
@@ -9,7 +13,7 @@ import { BattleAI } from '../src/sim/ai';
  * file alone (npx vitest run tests/perf.test.ts) for clean numbers.
  */
 describe('performance', () => {
-  it('steps full armies in melee well under the frame budget', () => {
+  it.skipIf(busy)('steps full armies in melee well under the frame budget', () => {
     const b = new Battle(makeCustomBattle({ seed: 1, rome: Array(20).fill('rome_hastati'), gaul: Array(20).fill('gaul_warband'), gap: 120 }));
     const ais = [new BattleAI(0), new BattleAI(1)];
     const clash: number[] = [];
