@@ -20,7 +20,10 @@ function shotHandler(req: IncomingMessage, res: ServerResponse): void {
   req.on('end', () => {
     mkdirSync(shotDir, { recursive: true });
     const ext = name.endsWith('-json') ? 'json' : 'jpg';
-    writeFileSync(join(shotDir, `${name}.${ext}`), Buffer.concat(chunks));
+    const dir = new URL(req.url ?? '', 'http://x').searchParams.get('dir')?.replace(/[^\w-]/g, '');
+    const out = dir ? join(shotDir, dir) : shotDir;
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, `${name}.${ext}`), Buffer.concat(chunks));
     res.end('ok');
   });
 }

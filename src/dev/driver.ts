@@ -101,6 +101,29 @@ export function installDriver(app: App): void {
       for (let k = 1; k <= 6; k++) driver.pointer('pointermove', x0 + ((x1 - x0) * k) / 6, y0 + ((y1 - y0) * k) / 6, button);
       driver.pointer('pointerup', x1, y1, button);
     },
+    /**
+     * Renders `seconds` of real-time battle at 30 fps into shots/<dir>/f00000.jpg..., moving the camera with
+     * `cam(t)` = [x, z, yaw, distance, pitch]. Independent of requestAnimationFrame, so it works hidden.
+     */
+    async record(dir: string, seconds: number, cam: (t: number) => [number, number, number, number, number], startFrame = 0) {
+      const s = d().session!, st = d().stage;
+      s.paused = false; s.speed = 1;
+      const n = Math.round(seconds * 30);
+      const uploads: Promise<Response>[] = [];
+      for (let i = 0; i < n; i++) {
+        s.advance(1 / 30);
+        const [x, z, yaw, dist, pitch] = cam(i / 30);
+        st.cam.lookAt(x, z, yaw, dist, pitch);
+        const t = (startFrame + i) / 30;
+        d().renderer.update(s, t);
+        st.render(0, t);
+        const jpeg = st.canvas.toDataURL('image/jpeg', 0.92);
+        const bytes = Uint8Array.from(atob(jpeg.slice(jpeg.indexOf(',') + 1)), (ch) => ch.charCodeAt(0));
+        uploads.push(fetch(`/__shot?name=f${String(startFrame + i).padStart(5, '0')}&dir=${dir}`, { method: 'POST', body: bytes }));
+      }
+      await Promise.all(uploads);
+      return startFrame + n;
+    },
     bench(n = 10) {
       return d().stage.bench(n, () => d().renderer.update(d().session!, performance.now() / 1000));
     },

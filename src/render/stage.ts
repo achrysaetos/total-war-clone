@@ -89,9 +89,9 @@ export class Stage {
   }
 
   /** Renders one frame and posts it to the dev server's capture endpoint. Used by the verification driver. */
-  async capture(name: string): Promise<void> {
-    this.render(0, this.seconds);
-    const blob = await new Promise<Blob>((res) => this.canvas.toBlob((b) => res(b!), 'image/jpeg', 0.9));
-    await fetch(`/__shot?name=${encodeURIComponent(name)}`, { method: 'POST', body: blob });
+  async capture(name: string, seconds = this.seconds, dir = ''): Promise<void> {
+    this.render(0, seconds);
+    const blob = await new Promise<Blob>((res) => this.canvas.toBlob((b) => res(b!), 'image/jpeg', 0.92));
+    await fetch(`/__shot?name=${encodeURIComponent(name)}${dir ? `&dir=${dir}` : ''}`, { method: 'POST', body: blob });
   }
 }
