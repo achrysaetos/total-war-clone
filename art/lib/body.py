@@ -26,6 +26,7 @@ class Part:
     min_tris: int = 24            # decimation floor
     weight: float = 1.0           # decimation importance: higher keeps more of its triangles
     uv_boost: tuple | None = None    # (zmin, factor): enlarge atlas islands above zmin
+    lod2_textured: bool = False   # LOD2 keeps the atlas texture (painted shields) instead of flat colours
     keep_uv: bool = False         # keep authored UVs in the atlas (body shells, painted shields); else smart-project
 
 

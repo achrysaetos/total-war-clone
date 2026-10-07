@@ -35,13 +35,18 @@ class Rider:
 
     def right(self, clip, t):
         if self.weapon == 'spear':
-            upright = G((0.16, -0.3, 1.08), (0.15, 0, 1), (0, 1, 0))
-            level = G((0.18, -0.26, 1.08), (1, 0, -0.22), (0, 1, 0))
+            # Overhand grip (spear head out of the pinky side): the grip's shaft vector points at the butt.
+            def S(pos, spear_dir, palm):
+                d = V(*spear_dir).normalized()
+                return Grip(V(*pos), -d, V(*palm).normalized())
+            upright = S((0.14, -0.3, 1.05), (0.1, 0, 1), (0, 1, 0))
+            raised = S((0.02, -0.3, 1.62), (1, 0, -0.2), (0, 1, -0.3))
             if clip == 'attack':
-                return track([(0, level), (0.25, G((-0.12, -0.3, 1.15), (1, 0.02, -0.25), (0, 1, 0))),
-                              (0.4, G((0.58, -0.2, 1.05), (1, 0.05, -0.38), (0, 1, 0))), (0.52, G((0.55, -0.2, 1.04), (1, 0.05, -0.36), (0, 1, 0))),
-                              (0.8, level), (1, level)], t), STRIKE_POLE_R
-            return (level if clip == 'run' else upright), ARM_POLE_R
+                return track([(0, raised), (0.25, S((-0.2, -0.3, 1.7), (1, 0.02, -0.05), (0, 1, -0.3))),
+                              (0.4, S((0.5, -0.18, 1.42), (1, 0.06, -0.5), (0, 1, -0.4))),
+                              (0.52, S((0.48, -0.18, 1.4), (1, 0.06, -0.48), (0, 1, -0.4))),
+                              (0.8, raised), (1, raised)], t), V(-0.2, -1, 0.6)
+            return (raised if clip == 'run' else upright), (V(-0.2, -1, 0.6) if clip == 'run' else ARM_POLE_R)
         ready = G((0.25, -0.3, 1.1), (0.7, -0.2, 0.8), (0, 1, 0))
         if clip == 'attack':
             return track([(0, ready), (0.28, G((-0.08, -0.3, 1.72), (-0.6, -0.3, 0.6), (0, 1, 0))),

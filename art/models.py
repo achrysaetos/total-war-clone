@@ -86,7 +86,7 @@ RIDERS = [
         ('hair', dict(mat='hair_dark')), ('tunic', dict(mat='tunic_red', hem=0.2)), ('mail', dict(sleeve=0.3)), ('belt', {}),
         ('footwear', {}), ('montefortino', dict(crest='horsehair_black')), ('cloak', dict(mat='cloak_red', length=0.28)),
         ('shield', dict(kind='round_cav', design='parma', base=(0.06, 0.09, 0.25), accent=CREAM, accent2=GOLD, seed=5)),
-        ('spear', dict(length=2.5, grip_at=0.45))], 'rider'),
+        ('spear', dict(length=2.5, grip_at=0.45, overhand=True))], 'rider'),
     Soldier('rome_general', body(ROMAN, age=0.55, weight=0.55, muscle=0.8), tone(TAN, 1.05), 'rider_sword', [
         ('hair', dict(mat='hair_dark')), ('tunic', dict(mat='tunic_red', hem=0.2)), ('cuirass', {}), ('belt', dict(mat='leather_light')),
         ('greaves', dict(sides='lr')), ('footwear', {}), ('montefortino', dict(crest='plume')),
@@ -96,7 +96,7 @@ RIDERS = [
         ('tunic', dict(mat='tunic_blue', sleeve=1.7, hem=0.3)), ('mail', dict(sleeve=0.3)), ('trousers', dict(mat_name='bracae_red', plaid=PLAID_RED)),
         ('belt', {}), ('footwear', {}), ('gallic_helmet', {}), ('cloak', dict(mat='cloak_blue', length=0.28)),
         ('shield', dict(kind='small_oval', design='rings', base=(0.5, 0.42, 0.25), accent=(0.35, 0.04, 0.03), accent2=(0.05, 0.06, 0.15), seed=6)),
-        ('spear', dict(length=2.5, grip_at=0.45))], 'rider'),
+        ('spear', dict(length=2.5, grip_at=0.45, overhand=True))], 'rider'),
     Soldier('gaul_chieftain', body(GAUL, age=0.55, muscle=0.85, weight=0.6), tone(FAIR, 0.9), 'rider_sword', [
         ('hair', dict(mat='hair_red', length='long')), ('moustache', dict(mat='hair_red', beard=True)),
         ('tunic', dict(mat='tunic_green', sleeve=1.7, hem=0.3)), ('mail', dict(sleeve=0.32)), ('trousers', dict(mat_name='bracae_check', plaid=PLAID_GREEN)),

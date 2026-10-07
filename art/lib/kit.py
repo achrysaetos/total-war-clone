@@ -65,7 +65,7 @@ def weights_by_height(ob, bands):
 # ---------------------------------------------------------------- garments (shells of the body)
 
 def _shell(ch: Char, name, planes, offset, material, thickness=0.004, smooth=True, keep=None, hides=False, lod=1,
-           min_tris=60, weight=1.0):
+           min_tris=60, weight=1.0, hide_above=None):
     human = ch.body
     ob = human.copy(); ob.data = human.data.copy(); ob.name = name
     bpy.context.collection.objects.link(ob)
@@ -92,7 +92,8 @@ def _shell(ch: Char, name, planes, offset, material, thickness=0.004, smooth=Tru
     if hides:
         # A vertex is covered when every plane keeps it with margin; cut vertices are excluded.
         for v in bm.verts:
-            if all((v.co - Vector(co)).dot(Vector(no)) < -0.015 for co, no, *side in planes if not side):
+            if all((v.co - Vector(co)).dot(Vector(no)) < -0.015 for co, no, *side in planes if not side) and \
+                    (hide_above is None or v.co.z > hide_above):
                 covered.add(v[orig])
         for co, no, *side in planes:
             if side:
@@ -129,15 +130,43 @@ def _forearm(ch, side, a, b):
     return [i for i in ch.body_v if CO[i][0] * sgn > abs(el.x) * 0.8 and a * L < (Vector(CO[i]) - el).dot(d) < b * L]
 
 
+def skirt_weights(ch, ob, top=None, keep=0.75):
+    """Skirt below the hips: the centre front/back panels hang from the pelvis, the sides follow each thigh with at
+    most `keep` of their weight, so a stride or a seat on a horse lifts the hem instead of stretching it."""
+    J = ch.J
+    top = J['pelvis'].z + 0.03 if top is None else top
+    leg = [g.name for g in ob.vertex_groups if g.name.startswith(('thigh_', 'calf_', 'foot_', 'ball_'))]
+    if not leg:
+        return
+    pel = ob.vertex_groups.get('pelvis') or ob.vertex_groups.new(name='pelvis')
+    leg_idx = {ob.vertex_groups[n].index for n in leg}
+    for v in ob.data.vertices:
+        if v.co.z >= top:
+            continue
+        L = sum(g.weight for g in v.groups if g.group in leg_idx)
+        if L <= 0:
+            continue
+        depth = min(1.0, (top - v.co.z) / 0.12)
+        over = max(0.0, min(1.0, (abs(v.co.x) - 0.03) / 0.07))       # 0 on the centre line, 1 over the thigh
+        thigh_w = L * ((1 - depth) + depth * keep * over)
+        for n in leg:
+            ob.vertex_groups[n].remove([v.index])
+        side = 'thigh_l' if v.co.x > 0 else 'thigh_r'
+        (ob.vertex_groups.get(side) or ob.vertex_groups.new(name=side)).add([v.index], thigh_w, 'REPLACE')
+        pel.add([v.index], L - thigh_w, 'ADD')
+
+
 def tunic(ch, mat='tunic_red', hem=0.16, sleeve=0.42, offset=0.011):
     J = ch.J
     planes = [(J['neck'] + Vector((0, 0, -0.02)), UP), (Vector((0, 0, J['l-knee'].z + hem)), DOWN)]
     if sleeve is not None:
         planes += [_sleeve(ch, 'l', sleeve), _sleeve(ch, 'r', sleeve)]
-    p = _shell(ch, 'tunic', planes, offset, mats.get(mat), hides=True, weight=1.2)
+    p = _shell(ch, 'tunic', planes, offset, mats.get(mat), hides=True, weight=0.9, hide_above=J['pelvis'].z - 0.1)
+    skirt_weights(ch, p.obj)
     # A real skirt drapes across the gap between the thighs; the helper skirt mesh does that.
-    _shell(ch, 'tunic_skirt', [(Vector((0, 0, J['pelvis'].z + 0.02)), UP), (Vector((0, 0, J['l-knee'].z + hem - 0.02)), DOWN)],
-           offset * 0.6, mats.get(mat), keep=ch.verts_in('helper-skirt'), lod=1, weight=0.8)
+    s = _shell(ch, 'tunic_skirt', [(Vector((0, 0, J['pelvis'].z + 0.02)), UP), (Vector((0, 0, J['l-knee'].z + hem - 0.02)), DOWN)],
+               offset * 0.6, mats.get(mat), keep=ch.verts_in('helper-skirt'), lod=1, weight=0.6)
+    skirt_weights(ch, s.obj)
     return p
 
 
@@ -145,7 +174,7 @@ def mail(ch, sleeve=0.28, hem=-0.07, offset=0.022, mat='mail'):
     J = ch.J
     return _shell(ch, 'mail', [(J['neck'] + Vector((0, 0, -0.035)), UP), (Vector((0, 0, J['pelvis'].z + hem)), DOWN),
                                _sleeve(ch, 'l', sleeve), _sleeve(ch, 'r', sleeve)], offset, mats.get(mat), 0.006,
-                  hides=True, weight=1.0)
+                  hides=True, weight=0.85)
 
 
 def shoulder_doubling(ch, mat='mail'):
@@ -161,8 +190,9 @@ def cuirass(ch, mat='bronze'):
     p = _shell(ch, 'cuirass', [(J['neck'] + Vector((0, 0, -0.03)), UP), (Vector((0, 0, J['pelvis'].z + 0.0)), DOWN),
                                _sleeve(ch, 'l', 0.08), _sleeve(ch, 'r', 0.08)], 0.03, mats.get(mat), 0.006, smooth=False,
                hides=True, weight=1.0)
-    _shell(ch, 'pteruges', [(Vector((0, 0, J['pelvis'].z + 0.02)), UP), (Vector((0, 0, J['l-knee'].z + 0.22)), DOWN)],
-           0.014, mats.get('leather_light'), keep=ch.verts_in('helper-skirt'), lod=1, weight=0.6)
+    pt = _shell(ch, 'pteruges', [(Vector((0, 0, J['pelvis'].z + 0.02)), UP), (Vector((0, 0, J['l-knee'].z + 0.22)), DOWN)],
+                0.014, mats.get('leather_light'), keep=ch.verts_in('helper-skirt'), lod=1, weight=0.5)
+    skirt_weights(ch, pt.obj)
     return p
 
 
@@ -175,7 +205,7 @@ def belt(ch, mat='leather', z=0.045):
 
 def trousers(ch, mat_name, plaid=None, base=(0.3, 0.2, 0.1)):
     J = ch.J
-    m = mats.material(mat_name, base, 0.95, sheen=0.4, bump=(600, 0.12, 'wave'), grime=(0.35, 6), plaid=plaid)
+    m = mats.material(mat_name, base, 0.95, sheen=0.4, bump=(600, 0.12, 'wave'), grime=(0.35, 6), plaid=plaid, detail='cloth')
     return _shell(ch, 'bracae', [(Vector((0, 0, J['pelvis'].z + 0.09)), UP), (J['l-ankle'] + Vector((0, 0, 0.05)), DOWN),
                                  _sleeve(ch, 'l', 0.0), _sleeve(ch, 'r', 0.0)], 0.012, m, 0.004, hides=True, weight=1.0)
 
@@ -195,7 +225,7 @@ def greaves(ch, sides='l', mat='bronze'):
 def footwear(ch, mat='leather', height=0.03):
     J = ch.J
     return _shell(ch, 'shoes', [(J['l-ankle'] + Vector((0, 0, height)), UP)], 0.005, mats.get(mat), 0.006, False, hides=True,
-                  lod=1, weight=0.5)
+                  lod=1, weight=0.25)
 
 
 def bracer(ch, side='l', mat='leather'):
@@ -212,7 +242,7 @@ def hair(ch, mat='hair_dark', length='short'):
     keep = ch.verts_in('scalp', 0.1) + [i for i in ch.body_v if z[i] > eye_z + 0.03]
     drop = 0.035 if length == 'short' else 0.0
     p = _shell(ch, 'hair', [(Vector((0, 0, eye_z + drop)), DOWN), (Vector((0, yc, 0)), Vector((0, -1, 0)))],
-               0.006 if length == 'long' else 0.003, mats.get(mat), 0.003, False, keep=keep, hides=True, weight=0.6)
+               0.006 if length == 'long' else 0.003, mats.get(mat), 0.003, False, keep=keep, hides=True, weight=1.1)
     if length == 'long':
         _long_hair(ch, mats.get(mat))
     return p
@@ -429,7 +459,8 @@ def montefortino(ch, mat='bronze', crest='feathers', cheeks=True):
             f.location = ch.head['HC'] + Vector((s * rx * 0.9, 0, rz * 0.5)); f.rotation_euler = Euler((0.1, s * 0.3, 0))
             small.append(f)
     bpy.context.view_layer.update()
-    _bind_head(ch, parts)
+    _bind_head(ch, parts[:1], weight=1.4)
+    _bind_head(ch, parts[1:])
     _bind_head(ch, small, lod=1, weight=0.4)
 
 
@@ -461,7 +492,8 @@ def gallic_helmet(ch, mat='iron', wings=False, crest=None):
     if crest:
         c = _crest(mats.get(crest), 0.3, 0.1); c.location = ch.head['HC'] + Vector((0, 0, rz + 0.03)); parts.append(c)
     bpy.context.view_layer.update()
-    _bind_head(ch, parts)
+    _bind_head(ch, parts[:1], weight=1.4)
+    _bind_head(ch, parts[1:])
     _bind_head(ch, small, lod=1, weight=0.4)
 
 
@@ -531,7 +563,7 @@ SHIELDS = {
 def shield(ch, kind, design, base, accent, accent2=(0.75, 0.66, 0.48), side='l', seed=1, rim='leather'):
     a, b, n, curv, dome, off = SHIELDS[kind]
     img = tex.shield(f'paint_{kind}', design, base, accent, accent2, size=(256, int(256 * b / a)), aspect=b / a, seed=seed)
-    M = mats.material(f'shield_{kind}', (1, 1, 1), 0.65, tex=img, bump=(25, 0.2), grime=(0.3, 6))
+    M = mats.material(f'shield_{kind}', (1, 1, 1), 0.65, tex=img, bump=(25, 0.2), grime=(0.3, 6), detail='paint')
 
     def depth(x, z):
         y = -off
@@ -544,7 +576,7 @@ def shield(ch, kind, design, base, accent, accent2=(0.75, 0.66, 0.48), side='l',
     board = geo.obj_from_bm(f'shield_{kind}', bm, M)
     board.modifiers.new('t', 'SOLIDIFY').thickness = 0.02
     gm = ch.grip_world(side) @ _shield_to_grip(ch, side)
-    rigid(ch, board, 'wpn_l' if side == 'l' else 'wpn_r', gm, weight=1.0, min_tris=60, keep_uv=True)
+    rigid(ch, board, 'wpn_l' if side == 'l' else 'wpn_r', gm, weight=1.0, min_tris=60, keep_uv=True, lod2_textured=True)
     # Boss: Roman/Gallic shields have an iron boss; Gallic ones a vertical spine with a strip boss.
     bm = bmesh.new()
     y0 = depth(0, 0)
@@ -623,24 +655,29 @@ def sword(ch, kind='gladius', side='r', scabbard=True):
         rigid(ch, sc, 'pelvis', Matrix.Translation(hip) @ rot, lod=1, weight=0.3)
 
 
-def spear(ch, length=2.3, grip_at=0.42, head=0.28, side='r', bone=None, butt=True, lod=2):
-    """Thrusting spear, head out of the thumb side; grip_at = grip position as a fraction from the butt."""
+def spear(ch, length=2.3, grip_at=0.42, head=0.28, side='r', bone=None, butt=True, lod=2, overhand=False):
+    """Thrusting spear, head out of the thumb side (pinky side when overhand); grip_at = grip position as a fraction
+    from the butt."""
+    local = Matrix.Rotation(math.pi, 4, 'X') if overhand else Matrix.Identity(4)
+
+    def hold(ob, **kw):
+        return on_grip(ch, ob, side, bone, local=local, **kw)
     z0 = -length * grip_at
     z1 = length * (1 - grip_at)
     bm = bmesh.new()
     geo.tube(bm, [Vector((0, 0, z0)), Vector((0, 0, z1 - head * 0.6))], [0.015, 0.013], 6)
     shaft = geo.obj_from_bm('spear_shaft', bm, mats.get('wood'))
-    on_grip(ch, shaft, side, bone, lod=lod, weight=0.6, min_tris=10)
+    hold(shaft, lod=lod, weight=0.6, min_tris=10)
     bm = _blade(head, 0.045, head * 0.5, 0.35, 0.007)
     geo.transform(bm, Matrix.Translation((0, 0, z1 - head)))
     geo.tube(bm, [Vector((0, 0, z1 - head - 0.07)), Vector((0, 0, z1 - head + 0.02))], [0.016, 0.012], 6)
     sh = geo.obj_from_bm('spear_head', bm, mats.get('iron'))
-    on_grip(ch, sh, side, bone, lod=lod, weight=0.4, min_tris=8)
+    hold(sh, lod=lod, weight=0.4, min_tris=8)
     if butt:
         bm = bmesh.new()
         geo.tube(bm, [Vector((0, 0, z0 - 0.06)), Vector((0, 0, z0 + 0.04))], [0.008, 0.017], 6)
         bt = geo.obj_from_bm('spear_butt', bm, mats.get('bronze'))
-        on_grip(ch, bt, side, bone, lod=0, weight=0.2)
+        hold(bt, lod=0, weight=0.2)
 
 
 def pilum(ch, side='r', bone='wpn_r2', lod=1):

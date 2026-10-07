@@ -51,7 +51,7 @@ def export(model_id, sk, frozen, clips, extra_meta=None, card=None):
     ncol = bake.flat_palette(obs[2], frozen, color, orm)
     print(f'[{model_id}] lod2 palette: {ncol} colours')
     for level, ob in enumerate(obs):
-        info, P = bake.export_lod(ob, sk, frames, out, f'lod{level}')
+        info, P = bake.export_lod(ob, sk, frames, out, f'lod{level}', frozen)
         lods.append(info)
         if level == 0:
             P0 = P

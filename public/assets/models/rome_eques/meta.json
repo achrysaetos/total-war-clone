@@ -2,7 +2,7 @@
   "id": "rome_eques",
   "fps": 30,
   "frameCount": 188,
-  "height": 3.054,
+  "height": 3.034,
   "radius": 0.675,
   "clips": {
     "idle": {
@@ -34,20 +34,20 @@
   "lods": [
     {
       "file": "lod0",
-      "vertexCount": 4976,
-      "triangles": 7636,
+      "vertexCount": 4957,
+      "triangles": 7634,
       "texWidth": 256
     },
     {
       "file": "lod1",
-      "vertexCount": 1158,
-      "triangles": 1175,
+      "vertexCount": 1165,
+      "triangles": 1182,
       "texWidth": 256
     },
     {
       "file": "lod2",
-      "vertexCount": 882,
-      "triangles": 327,
+      "vertexCount": 559,
+      "triangles": 323,
       "texWidth": 256
     }
   ],

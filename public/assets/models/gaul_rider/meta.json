@@ -2,7 +2,7 @@
   "id": "gaul_rider",
   "fps": 30,
   "frameCount": 188,
-  "height": 2.913,
+  "height": 2.893,
   "radius": 0.623,
   "clips": {
     "idle": {
@@ -34,8 +34,8 @@
   "lods": [
     {
       "file": "lod0",
-      "vertexCount": 5091,
-      "triangles": 7612,
+      "vertexCount": 5077,
+      "triangles": 7610,
       "texWidth": 256
     },
     {
@@ -46,8 +46,8 @@
     },
     {
       "file": "lod2",
-      "vertexCount": 931,
-      "triangles": 341,
+      "vertexCount": 629,
+      "triangles": 335,
       "texWidth": 256
     }
   ],

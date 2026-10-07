@@ -3,7 +3,7 @@
   "fps": 30,
   "frameCount": 218,
   "height": 1.46,
-  "radius": 0.367,
+  "radius": 0.371,
   "clips": {
     "idle": {
       "start": 0,
@@ -39,19 +39,19 @@
   "lods": [
     {
       "file": "lod0",
-      "vertexCount": 4833,
-      "triangles": 7590,
+      "vertexCount": 4798,
+      "triangles": 7592,
       "texWidth": 512
     },
     {
       "file": "lod1",
-      "vertexCount": 1108,
+      "vertexCount": 1101,
       "triangles": 1150,
       "texWidth": 256
     },
     {
       "file": "lod2",
-      "vertexCount": 919,
+      "vertexCount": 741,
       "triangles": 338,
       "texWidth": 256
     }

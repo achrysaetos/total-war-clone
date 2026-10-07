@@ -20,6 +20,8 @@ def load_lod(mid, meta, n):
     lod = meta['lods'][n]
     js, prims, images = gltf.read(os.path.join(MODELS, mid, lod['file'] + '.glb'))
     P = gltf.vat(os.path.join(MODELS, mid, lod['file'] + '.pos.bin'), meta['frameCount'], lod['vertexCount'], lod['texWidth'])
+    N = gltf.vat(os.path.join(MODELS, mid, lod['file'] + '.nrm.bin'), meta['frameCount'], lod['vertexCount'], lod['texWidth'])
+    P = (P, N)
     tmp = tempfile.mkdtemp()
     imgs = []
     for i, (mime, data) in enumerate(images):
@@ -45,13 +47,17 @@ def load_lod(mid, meta, n):
     return prims, P, mats
 
 
-def make_obj(name, prims, P, mats, frame, loc, rot_z=0.0):
+def make_obj(name, prims, PN, mats, frame, loc, rot_z=0.0):
+    """Mesh at one VAT frame, shaded with the VAT normals exactly as the renderer does."""
+    P, N = PN
     me = bpy.data.meshes.new(name)
-    verts, faces, uvs, mat_idx = [], [], [], []
+    verts, faces, uvs, mat_idx, nrms = [], [], [], [], []
     base = 0
     for k, p in enumerate(prims):
         pos = P[frame][p['vid']]
+        nr = N[frame][p['vid']]
         verts.append(np.stack([pos[:, 0], -pos[:, 2], pos[:, 1]], 1))
+        nrms.append(np.stack([nr[:, 0], -nr[:, 2], nr[:, 1]], 1))
         tri = p['index'].reshape(-1, 3) + base
         faces.append(tri)
         uvs.append(p['uv'][p['index']])
@@ -65,10 +71,16 @@ def make_obj(name, prims, P, mats, frame, loc, rot_z=0.0):
         me.materials.append(mats[p['material'] or 0] if mats else None)
     me.polygons.foreach_set('material_index', mat_idx)
     me.polygons.foreach_set('use_smooth', [True] * len(me.polygons))
+    me.normals_split_custom_set_from_vertices([tuple(n) for n in np.concatenate(nrms)])
     ob = bpy.data.objects.new(name, me)
     bpy.context.collection.objects.link(ob)
     ob.location = loc; ob.rotation_euler = (0, 0, rot_z)
     return ob
+
+
+def _head_height(prims, P):
+    """Eye height estimate: the 92nd height percentile of the idle pose (ignores tall crests and spears)."""
+    return float(np.percentile(P[0][0][:, 1], 92))
 
 
 def label(text, loc, size):
@@ -151,6 +163,12 @@ def sheet(mid):
     d = 2.6 if not big else 4.8
     render.camera((-d * 0.55, -d, meta['height'] * 0.7), tgt, 50)
     render.render(os.path.join(SHEETS, f'{mid}_hero.png'))
+    if not big or mount:
+        # Face close-up: the LOD0 head and hands at about 1 m.
+        hz = _head_height(prims, P)
+        sc = render.eevee((900, 900), 32)
+        render.camera((-0.45, -0.8, hz + 0.05), (0, 0, hz - 0.12), 50)
+        render.render(os.path.join(SHEETS, f'{mid}_face.png'))
 
 
 if __name__ == '__main__':

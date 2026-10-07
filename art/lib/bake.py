@@ -6,8 +6,11 @@ from mathutils import Vector
 
 from . import rig as R
 
-PALETTE_U = 0.97                    # atlas islands live in [0, 0.97]^2; the strip u > 0.97 holds LOD2 flat colours
-PALETTE_CELL = 4                    # px
+# Atlas islands are squeezed into u < 0.875; the 128 px strip to their right holds LOD2 flat colours in 32 px cells
+# aligned to the 32 px grid, so mip levels down to 32x32 never blend one cell with its neighbours.
+PALETTE_U = 0.875
+PALETTE_CELL = 32
+PALETTE_COLOURS = 24
 LOD_LIMIT = [8000, 1200, 350]       # docs/asset-format.md budgets
 LOD_BUDGET = [7600, 1150, 330]      # first decimation targets, a little under the limits
 ATLAS = 1024
@@ -48,6 +51,8 @@ class Frozen:
         self.min_tris = part.min_tris
         self.keep_uv = part.keep_uv
         self.uv_boost = part.uv_boost
+        self.lod2_textured = part.lod2_textured
+        self.protect = None          # name of a vertex group marking regions decimated less (body)
 
 
 def freeze(ch):
@@ -55,12 +60,29 @@ def freeze(ch):
     from .body import Part
     # LOD2 uses the whole closed body, coloured by whatever covers it; LOD0/1 use the body minus covered skin.
     closed = freeze_parts([Part(ch.body, lod=2, lod_min=2, weight=1.6, min_tris=150)], ch.rig, ch.sk)
-    body_part = Part(ch.body, lod=1, weight=1.6, min_tris=150, keep_uv=True,
+    body_part = Part(ch.body, lod=1, weight=2.2, min_tris=150, keep_uv=True,
                      uv_boost=(ch.J['neck'].z + 0.03, 2.0))      # faces read from up close: more texels
     hide_covered_body(ch)
     out = closed + freeze_parts([body_part] + ch.parts, ch.rig, ch.sk)
+    for f in out[:2]:
+        _mark_protected(f)
     ch.body.hide_render = True; ch.body.hide_viewport = True
     return out
+
+
+PROTECT_BONES = ('head', 'neck_01', 'hand_', 'lowerarm_', 'index_', 'middle_', 'ring_', 'pinky_', 'thumb_')
+
+
+def _mark_protected(f):
+    """Face, hands and forearms are what is seen up close; they keep more of the LOD0/1 budget."""
+    ob = f.obj
+    names = {g.index: g.name for g in ob.vertex_groups}
+    g = ob.vertex_groups.new(name='protect')
+    for v in ob.data.vertices:
+        w = sum(x.weight for x in v.groups if names[x.group].startswith(PROTECT_BONES))
+        if w > 0.5:
+            g.add([v.index], 1.0, 'REPLACE')
+    f.protect = 'protect'
 
 
 def freeze_parts(parts, rig, sk):
@@ -165,7 +187,8 @@ def atlas_uv(frozen):
         me = f.obj.data
         at = me.uv_layers['atlas'].data
         buf = np.zeros(len(at) * 2, np.float32); at.foreach_get('uv', buf)
-        at.foreach_set('uv', buf * PALETTE_U)
+        buf[0::2] *= PALETTE_U
+        at.foreach_set('uv', buf)
         me.uv_layers['UVMap'].active_render = True
         me.uv_layers.active = me.uv_layers['atlas']
 
@@ -285,6 +308,9 @@ def bake_atlas(frozen, out_dir):
         f.obj.hide_render = f.lod_min > 0
     frozen = [f for f in frozen if f.lod_min == 0]
     _cycles()
+    from . import mats as M
+    for m in _materials(frozen):
+        M.add_cavity(m)
     base = _img('atlas_base')
     metals = {}
     for m in _materials(frozen):
@@ -292,12 +318,12 @@ def bake_atlas(frozen, out_dir):
         if b is not None and not b.inputs['Metallic'].is_linked:
             metals[m.name] = b.inputs['Metallic'].default_value
             b.inputs['Metallic'].default_value = 0.0
-    _bake(frozen, base, 'DIFFUSE', pass_filter={'COLOR'})
+    _bake(frozen, base, 'DIFFUSE', samples=8, pass_filter={'COLOR'})
     for m in _materials(frozen):
         if m.name in metals:
             m.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = metals[m.name]
     rough = _img('atlas_rough', 'Non-Color')
-    _bake(frozen, rough, 'ROUGHNESS')
+    _bake(frozen, rough, 'ROUGHNESS', samples=8)
     metal = _img('atlas_metal', 'Non-Color')
     restore = _with_emission(frozen, lambda m: float(m.get('bake_metal', 0.0)))
     _bake(frozen, metal, 'EMIT')
@@ -362,6 +388,40 @@ def _allocate(tris, weights, floors, budget, power=1.0):
     return [min(t, max(min(f, t), lo * w * t ** power)) for t, w, f in zip(tris, weights, floors)]
 
 
+PROTECT_SHARE = [0.62, 0.5]     # share of the body's LOD0/LOD1 triangles kept by face, hands and forearms
+
+
+def _decimate(o, ratio, group=None, invert=False):
+    d = o.modifiers.new('dec', 'DECIMATE'); d.ratio = max(0.001, min(1.0, ratio)); d.use_collapse_triangulate = True
+    if group:
+        d.vertex_group = group; d.invert_vertex_group = invert
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+    o.modifiers.clear()
+    old = o.data; o.data = me; bpy.data.meshes.remove(old)
+
+
+def _region_tris(o, group):
+    gi = o.vertex_groups[group].index
+    inside = np.zeros(len(o.data.vertices), bool)
+    for v in o.data.vertices:
+        inside[v.index] = any(g.group == gi and g.weight > 0.5 for g in v.groups)
+    return sum(len(p.vertices) - 2 for p in o.data.polygons if inside[list(p.vertices)].mean() > 0.5)
+
+
+def _decimate_protected(o, group, total, target, share):
+    """Decimate the unprotected region to (1-share)*target, then the protected one to share*target."""
+    p_full = _region_tris(o, group)
+    rest_full = total - p_full
+    p_tgt = min(p_full, share * target)
+    r_tgt = max(target - p_tgt, 0.0)
+    if r_tgt < rest_full:
+        _decimate(o, (r_tgt + p_full) / total, group, invert=True)
+    now = _tris(o.data)
+    if now > target:
+        _decimate(o, target / now, group, invert=False)
+
+
 def build_lod(frozen, level, material):
     budget = LOD_BUDGET[level]
     for _ in range(8):
@@ -379,24 +439,29 @@ def _build_lod(frozen, level, material, budget):
     parts = [f for f in frozen if f.lod_min <= level <= f.lod]
     floors_scale = [1.0, 0.35, 0.12][level]
     tris = [_tris(f.obj.data) for f in parts]
-    targets = _allocate(tris, [f.weight for f in parts], [f.min_tris * floors_scale for f in parts], budget, [1.0, 0.8, 0.55][level])
+    floors = [max(f.min_tris * floors_scale, 24 if (flat and f.lod2_textured) else 0) for f in parts]
+    targets = _allocate(tris, [f.weight for f in parts], floors, budget, [1.0, 0.8, 0.55][level])
     copies = []
     for f, t, tgt in zip(parts, tris, targets):
         o = f.obj.copy(); o.data = f.obj.data.copy()
         bpy.context.collection.objects.link(o)
         o.modifiers.clear()
-        if flat:
+        if flat and not f.lod2_textured:
             while o.data.uv_layers:
                 o.data.uv_layers.remove(o.data.uv_layers[0])
             bm = bmesh.new(); bm.from_mesh(o.data)
             bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
             bm.to_mesh(o.data); bm.free()
+        src = o.data.attributes.new('src', 'INT', 'POINT')
+        src.data.foreach_set('value', [frozen.index(f)] * len(o.data.vertices))
+        if f.lod2_textured and flat:
+            tx = o.data.attributes.new('textured', 'INT', 'FACE')
+            tx.data.foreach_set('value', [1] * len(o.data.polygons))
         if tgt < t:
-            d = o.modifiers.new('dec', 'DECIMATE'); d.ratio = max(0.001, tgt / t); d.use_collapse_triangulate = True
-            dg = bpy.context.evaluated_depsgraph_get()
-            me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
-            o.modifiers.clear()
-            old = o.data; o.data = me; bpy.data.meshes.remove(old)
+            if f.protect and level < 2:
+                _decimate_protected(o, f.protect, t, tgt, PROTECT_SHARE[level])
+            else:
+                _decimate(o, tgt / t)
         if os.environ.get('ART_DEBUG_LOD'):
             print(f'  lod{level} {f.obj.name:24s} {t:6d} -> target {tgt:7.1f} got {_tris(o.data)}')
         copies.append(o)
@@ -410,7 +475,7 @@ def _build_lod(frozen, level, material, budget):
         p.material_index = 0
     if 'UVMap' in me.uv_layers:
         me.uv_layers.remove(me.uv_layers['UVMap'])
-    if flat:
+    if flat and 'atlas' not in me.uv_layers:
         me.uv_layers.new(name='atlas')
     for a in list(me.color_attributes):
         me.color_attributes.remove(a)
@@ -447,34 +512,60 @@ def flat_palette(ob, frozen, color_img, orm_img):
         if hit[0] is None:
             hit = tree.find_nearest(pt)
         return color_at(hit[0], hit[2])
-    cols, orms = [], []
+    textured = np.zeros(len(me.polygons), np.int32)
+    if 'textured' in me.attributes:
+        me.attributes['textured'].data.foreach_get('value', textured)
+    rng = np.random.default_rng(5)
+    bary = rng.dirichlet((1, 1, 1), 12)
+    cols, orms, areas = [], [], []
     for p in me.polygons:
-        vs = [me.vertices[v].co for v in p.vertices]
-        c = p.center
-        cs = [sample(q, p.normal) for q in [c] + [c.lerp(v, 0.6) for v in vs]]
-        cols.append(np.mean([a for a, _ in cs], 0)); orms.append(np.mean([b for _, b in cs], 0))
-    cols = np.array(cols); orms = np.array(orms)
-    keys = np.round(np.c_[cols * 48, orms[:, 1:] * 8]).astype(np.int32)
-    uniq, inv = np.unique(keys, axis=0, return_inverse=True)
-    x0 = int(math.ceil(PALETTE_U * S)) + 1
+        if textured[p.index]:
+            cols.append(np.zeros(3)); orms.append(np.zeros(3)); areas.append(0.0); continue
+        vs = [me.vertices[v].co for v in p.vertices][:3]
+        cs = [sample(vs[0] * a + vs[1] * b + vs[2] * c, p.normal) for a, b, c in bary]
+        cols.append(np.mean([a for a, _ in cs], 0)); orms.append(np.mean([b for _, b in cs], 0)); areas.append(p.area)
+    cols = np.array(cols); orms = np.array(orms); areas = np.array(areas)
+    flat = textured == 0
+    # Quantise to a few colours (area-weighted k-means) so each gets a big mip-safe cell.
+    X = np.c_[cols, orms[:, 1:] * 0.25][flat]
+    w = areas[flat] + 1e-6
+    k = min(PALETTE_COLOURS, len(X))
+    centers = [X[np.argmax(w)]]
+    for _ in range(1, k):
+        d = np.min([((X - c) ** 2).sum(1) for c in centers], 0)
+        centers.append(X[np.argmax(d * w)])
+    C_ = np.array(centers)
+    for _ in range(25):
+        lab = np.argmin(((X[:, None] - C_[None]) ** 2).sum(2), 1)
+        for j in range(k):
+            m = lab == j
+            if m.any():
+                C_[j] = (X[m] * w[m, None]).sum(0) / w[m].sum()
+    lab = np.argmin(((X[:, None] - C_[None]) ** 2).sum(2), 1)
+    x0 = int(round(PALETTE_U * S))
     ncols = (S - x0) // PALETTE_CELL
-    assert len(uniq) <= ncols * (S // PALETTE_CELL), f'{len(uniq)} LOD2 colours do not fit the palette strip'
+    assert k <= ncols * (S // PALETTE_CELL)
     cell_uv = []
-    for i in range(len(uniq)):
-        cx, cy = x0 + (i % ncols) * PALETTE_CELL, (i // ncols) * PALETTE_CELL
-        members = inv.ravel() == i
-        C[cy:cy + PALETTE_CELL, cx:cx + PALETTE_CELL, :3] = cols[members].mean(0)
-        O[cy:cy + PALETTE_CELL, cx:cx + PALETTE_CELL, :3] = orms[members].mean(0)
+    for j in range(k):
+        cx, cy = x0 + (j % ncols) * PALETTE_CELL, (j // ncols) * PALETTE_CELL
+        m = lab == j
+        col = (cols[flat][m] * w[m, None]).sum(0) / w[m].sum() if m.any() else C_[j, :3]
+        orm = (orms[flat][m] * w[m, None]).sum(0) / w[m].sum() if m.any() else np.array([1, 0.6, 0])
+        C[cy:cy + PALETTE_CELL, cx:cx + PALETTE_CELL, :3] = col
+        O[cy:cy + PALETTE_CELL, cx:cx + PALETTE_CELL, :3] = orm
         cell_uv.append(((cx + PALETTE_CELL / 2) / S, (cy + PALETTE_CELL / 2) / S))
     color_img.pixels.foreach_set(C.ravel()); orm_img.pixels.foreach_set(O.ravel())
     color_img.update(); orm_img.update()
     color_img.save(); orm_img.save()
     uvl = me.uv_layers['atlas'].data
+    face_lab = np.full(len(me.polygons), -1); face_lab[flat] = lab
     for p in me.polygons:
-        u = cell_uv[inv.ravel()[p.index]]
+        if textured[p.index]:
+            continue
+        u = cell_uv[face_lab[p.index]]
         for li in p.loop_indices:
             uvl[li].uv = u
-    return len(uniq)
+    return k
 
 
 def split_for_export(ob):
@@ -567,8 +658,36 @@ def write_vat(path, data, W):
     return rpf
 
 
-def export_lod(ob, sk, frames, out_dir, name):
-    rest_n = split_for_export(ob)
+def hires_normals(ob, frozen, rest_n):
+    """Replace each LOD vertex's normal by the smooth normal of the full-resolution part it came from, so a
+    decimated silhouette still shades like the source. Falls back where the nearest source surface faces away
+    (thin shells: the other side of a solidified garment)."""
+    from mathutils.bvhtree import BVHTree
+    from mathutils.interpolate import poly_3d_calc
+    me = ob.data
+    src = np.zeros(len(me.vertices), np.int32)
+    me.attributes['src'].data.foreach_get('value', src)
+    out = rest_n.copy()
+    for k in np.unique(src):
+        hm = frozen[k].obj.data
+        hv = [v.co for v in hm.vertices]
+        hn = [v.normal for v in hm.vertices]
+        tree = BVHTree.FromPolygons(hv, [p.vertices[:] for p in hm.polygons])
+        for i in np.nonzero(src == k)[0]:
+            loc, fn, fi, d = tree.find_nearest(me.vertices[i].co)
+            if fi is None:
+                continue
+            poly = hm.polygons[fi]
+            w = poly_3d_calc([hv[j] for j in poly.vertices], loc)
+            n = sum((hn[j] * wj for j, wj in zip(poly.vertices, w)), Vector((0, 0, 0)))
+            if n.length > 1e-6 and n.normalized().dot(Vector(rest_n[i])) > 0.3:
+                out[i] = n.normalized()
+    me.attributes.remove(me.attributes['src'])
+    return out
+
+
+def export_lod(ob, sk, frames, out_dir, name, frozen):
+    rest_n = hires_normals(ob, frozen, split_for_export(ob))
     me = ob.data
     V_ = len(me.vertices)
     co = np.array([v.co[:] for v in me.vertices])

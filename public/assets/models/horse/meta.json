@@ -34,20 +34,20 @@
   "lods": [
     {
       "file": "lod0",
-      "vertexCount": 5261,
+      "vertexCount": 5260,
       "triangles": 7636,
       "texWidth": 256
     },
     {
       "file": "lod1",
-      "vertexCount": 1225,
+      "vertexCount": 1227,
       "triangles": 1168,
       "texWidth": 256
     },
     {
       "file": "lod2",
-      "vertexCount": 760,
-      "triangles": 324,
+      "vertexCount": 614,
+      "triangles": 322,
       "texWidth": 256
     }
   ]
