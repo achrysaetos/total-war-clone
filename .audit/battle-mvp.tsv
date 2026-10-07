@@ -10,3 +10,6 @@ ts	phase	decision	why	evidence	result
 2026-10-06T20:43:56Z	sim	accepted sim round 1 after own check: tsc clean, 21/22 tests pass	perf test fails only under load avg 52 from Blender bakes; re-measure when quiet	npx vitest run; npm run sim rome by rout 261.9s hash f5ba560f	landed, perf open
 2026-10-06T22:35:34Z	perf	graphics presets; measured 1440x900 default battle (2480 men) 28-33 ms/frame Medium	another session saturated 4-7 CPU cores during all measurements	shots/final-*.jpg, driver.bench	open: quiet-machine number unmeasured
 2026-10-07T00:47:11Z	pause	paused at user request; all work committed	user asked for a pausing point	git log; tsc clean; 37/38 tests (perf under load); validator 13/13	paused
+2026-10-07T01:19:49Z	perf	quiet-machine frame bench 1440x900	first uncontended measurement	Ultra 4960 men: High 38-43, Medium 25-28, Low 18-20 ms; default 2480 Medium 19-30 ms; sim 4.0 ms/tick	measured
+2026-10-07T01:20:14Z	art	confirmed in game: LOD2 colours match LOD1 at distance	hastati had read bright red	shots/lod2-color.jpg	fixed
+2026-10-07T01:40:36Z	scope	shelved non-P0/P1 work (balance sweep stopped at ~100/260)	user instruction	chat	shelved
